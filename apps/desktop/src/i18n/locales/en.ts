@@ -7615,8 +7615,6 @@ export default {
     commonColumnsHiddenCount: "{hidden} of {total} fields hidden",
     resetCommonColumnFilter: "Reset to preset fields",
     searchColumns: "Search column/comment",
-
-    searchColumns: "Search column",
     clearColumnFilter: "Clear column filter",
     columnSearchNoMatches: 'No columns matching "{query}"',
     nextColumnMatch: "Go to next matching column",

@@ -7585,8 +7585,6 @@ export default withEnglishFallback({
     commonColumnsHiddenCount: "已隐藏 {hidden}/{total} 个字段",
     resetCommonColumnFilter: "恢复为预设字段",
     searchColumns: "搜索字段/注释",
-
-    searchColumns: "搜索字段",
     clearColumnFilter: "清除字段筛选",
     columnSearchNoMatches: "没有匹配“{query}”的字段",
     nextColumnMatch: "定位下一个匹配字段",

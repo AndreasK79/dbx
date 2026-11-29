@@ -2074,6 +2074,9 @@ function toggleCommonColumnFilterColumn(column: EditableStructureColumn) {
   commonColumnFilterNames.value = commonColumnFilterNameKeys.value.has(key) ? commonColumnFilterNames.value.filter((name) => structureColumnComparisonKey(name) !== key) : [...commonColumnFilterNames.value, column.name];
 }
 
+// `index` is the full-array position (ordinals, drag targets and columnChanged's
+// order-change check all key on it); skipping hidden common fields only drops
+// entries, never renumbers them.
 const visibleColumnEntries = computed(() => columns.value.flatMap((column, index) => (isCommonColumnHidden(column) ? [] : [{ column, index }])));
 const hiddenCommonColumnCount = computed(() => columns.value.filter(isCommonColumnHidden).length);
 
@@ -2296,7 +2299,7 @@ function columnNeedsVariableGeometryHeight(column: EditableStructureColumn): boo
 const columnVirtualItemSize = computed(() => (columns.value.some(columnNeedsVariableGeometryHeight) ? null : structureColumnRowHeight.value));
 const columnVirtualRows = computed(() => {
   const geometryHintHeight = Math.ceil(structureDensityMetric.value.fontSize * structureDensityMetric.value.lineHeight) + 2;
-  return visibleColumnEntries.value.map(({ column, index }) => ({
+  const rows = visibleColumnEntries.value.map(({ column, index }) => ({
     id: column.id,
     column,
     index,
