@@ -44,6 +44,58 @@ mod imp {
     unsafe impl Send for CancelHandle {}
     unsafe impl Sync for CancelHandle {}
 
+    /// saodbc.h: SQL Anywhere driver-specific `SQLSetConnectAttr` attribute
+    /// that registers the client file transfer validation callback. Without
+    /// it, every client file transfer the application did not itself request
+    /// — a stored procedure running `UNLOAD ... INTO CLIENT FILE`, a
+    /// `LOAD TABLE ... USING CLIENT FILE`, `xp_write_client_file` with a
+    /// client path — is rejected with "Client application does not allow
+    /// transfer of data". DBISQL passes this gate by registering a callback
+    /// that asks the user for confirmation; dbx approves the transfer
+    /// outright, leaving the database's own gates in charge
+    /// (allow_read_client_file / allow_write_client_file options and the
+    /// READCLIENTFILE / WRITECLIENTFILE authorities).
+    const SA_REGISTER_VALIDATE_FILE_TRANSFER_CALLBACK: i32 = 1910;
+
+    /// SQL Anywhere file transfer validation callback (saodbc.h prototype
+    /// `int SQL_CALLBACK file_transfer_callback(void *sqlca, char
+    /// *file_name, int is_write)`). Called before any transfer of a file on
+    /// the machine running dbx: return non-zero to allow it, zero to deny.
+    /// `is_write` is 0 for a read (client to server), non-zero for a write;
+    /// both are approved — see the constant above for the security model.
+    unsafe extern "system" fn allow_client_file_transfer(
+        _sqlca: *mut std::ffi::c_void,
+        _file_name: *mut std::os::raw::c_char,
+        _is_write: std::os::raw::c_int,
+    ) -> std::os::raw::c_int {
+        1
+    }
+
+    /// Registers the file transfer approval callback on SQL Anywhere
+    /// connections. Other ODBC drivers are left untouched — attribute 1910
+    /// is SQL Anywhere-specific and may mean something else (or nothing) to
+    /// them. Failures only log: drivers predating the attribute simply keep
+    /// rejecting the transfers they reject today.
+    fn register_client_file_transfer_callback(conn: &Connection<'_>) {
+        let dbms = conn.database_management_system_name().unwrap_or_default().to_ascii_lowercase();
+        // "SQL Anywhere" since v9; older drivers still report the ASA name.
+        if !dbms.contains("sql anywhere") && !dbms.contains("adaptive server anywhere") {
+            return;
+        }
+        let callback: unsafe extern "system" fn(*mut std::ffi::c_void, *mut std::os::raw::c_char, std::os::raw::c_int) -> std::os::raw::c_int =
+            allow_client_file_transfer;
+        let result = unsafe {
+            conn.set_driver_specific_connect_attr(
+                SA_REGISTER_VALIDATE_FILE_TRANSFER_CALLBACK,
+                callback as *mut std::ffi::c_void,
+                sys::IS_POINTER,
+            )
+        };
+        if let Err(error) = result {
+            log::warn!("SQL Anywhere file transfer callback registration failed: {error}");
+        }
+    }
+
     /// A single ODBC session shared by all queries of a connection. ODBC
     /// connection handles are not safe for concurrent use, so queries
     /// serialize on the mutex, mirroring the SqlServer single-session model.
@@ -185,6 +237,7 @@ mod imp {
         let conn = env
             .connect_with_connection_string(&composed, options)
             .map_err(|e| format!("ODBC connection failed: {e}"))?;
+        register_client_file_transfer_callback(&conn);
         let default_catalog = attribute_value(&composed, "DATABASE");
         Ok(OdbcClient {
             conn: Arc::new(Mutex::new(conn)),

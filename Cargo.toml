@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["src-tauri", "crates/dbx-core", "crates/dbx-driver-agent", "crates/dbx-driver-support", "crates/dbx-driver-elasticsearch", "crates/dbx-driver-mongodb", "crates/dbx-driver-mysql", "crates/dbx-driver-postgres", "crates/dbx-driver-redis", "crates/dbx-driver-sqlserver", "crates/dbx-drivers", "crates/dbx-sql", "crates/dbx-sql-core", "crates/dbx-sql-data", "crates/dbx-sql-dialect", "crates/dbx-sql-schema", "crates/dbx-plugin-runtime", "crates/dbx-formats", "crates/dbx-types", "crates/dbx-platform", "crates/dbx-ai-provider", "crates/dbx-web", "crates/dbx-mcp", "crates/dbx-cli", "crates/dbx-sqlite-worker", "crates/dbx-tauri-consul", "crates/dbx-tauri-schema"]
-exclude = ["vendor/tauri-plugin-updater", "vendor/tauri-plugin-single-instance", "vendor/ctor", "vendor/dirs-sys", "vendor/pageant", "vendor/rumqttc", "vendor/tiberius", "vendor/webview2-com-sys", "vendor/wry"]
+exclude = ["vendor/tauri-plugin-updater", "vendor/tauri-plugin-single-instance", "vendor/ctor", "vendor/dirs-sys", "vendor/pageant", "vendor/rumqttc", "vendor/tiberius", "vendor/webview2-com-sys", "vendor/wry", "vendor/odbc-api"]
 
 [patch.crates-io]
 tauri-plugin-single-instance = { path = "vendor/tauri-plugin-single-instance" }
@@ -48,6 +48,14 @@ mysql_async = { git = "https://github.com/t8y2/mysql_async.git", rev = "4cd84d86
 # collation (replaced with U+FFFD, no BOM sniffing). Remove after the behavior
 # is available in upstream tiberius.
 tiberius = { path = "vendor/tiberius" }
+# odbc-api 25 models no driver-specific connection attributes. The vendored
+# copy adds one escape hatch, set_driver_specific_connect_attr, so the SQL
+# Anywhere driver can register its file transfer validation callback
+# (saodbc.h SA_REGISTER_VALIDATE_FILE_TRANSFER_CALLBACK = 1910); without it
+# procedures reading/writing client files fail with "Client application
+# does not allow transfer of data". Remove after upstream odbc-api grows a
+# driver-specific attribute API.
+odbc-api = { path = "vendor/odbc-api" }
 
 [profile.dev.package."*"]
 # Dependencies are never breakpoint-inspected in dev; line tables keep
