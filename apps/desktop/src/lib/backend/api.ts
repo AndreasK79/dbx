@@ -508,6 +508,13 @@ export const localBackupImport = forward("localBackupImport");
 export const webdavSyncInspect = forward("webdavSyncInspect");
 export const webdavSyncUpload = forward("webdavSyncUpload");
 export const webdavSyncDownload = forward("webdavSyncDownload");
+export const s3SyncTest = forward("s3SyncTest");
+export const s3SecretStatus = forward("s3SecretStatus");
+export const saveS3SavedSecret = forward("saveS3SavedSecret");
+export const forgetS3SavedSecret = forward("forgetS3SavedSecret");
+export const s3SyncInspect = forward("s3SyncInspect");
+export const s3SyncUpload = forward("s3SyncUpload");
+export const s3SyncDownload = forward("s3SyncDownload");
 export const snippetSyncTest = forward("snippetSyncTest");
 export const snippetTokenStatus = forward("snippetTokenStatus");
 export const saveSnippetSavedToken = forward("saveSnippetSavedToken");
@@ -962,6 +969,7 @@ export const vectorDropDatabase = forward("vectorDropDatabase");
 export const vectorDropCollection = forward("vectorDropCollection");
 export const vectorRenameCollection = forward("vectorRenameCollection");
 export const mongoCreateDatabase = forward("mongoCreateDatabase");
+export const mongoCreateCollection = forward("mongoCreateCollection");
 export const mongoDropDatabase = forward("mongoDropDatabase");
 export const mongoDropCollection = forward("mongoDropCollection");
 export const mongoRenameCollection = forward("mongoRenameCollection");
@@ -1125,12 +1133,17 @@ export type {
   DriverStorePathInfo,
   WebDavConfig,
   WebDavPasswordStatus,
+  WebDavSyncSecretsStatus,
   WebDavSyncSummary,
   SyncCatalogItem,
   PluginUiStorageItemRef,
   SyncSelection,
   SyncSnapshotCatalog,
   WebDavDownloadResult,
+  S3Config,
+  S3DownloadResult,
+  S3SecretStatus,
+  S3SyncSummary,
   SnippetProvider,
   SnippetSyncConfig,
   SnippetSyncSettings,

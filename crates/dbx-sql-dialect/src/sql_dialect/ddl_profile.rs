@@ -905,7 +905,7 @@ pub fn profile_for(db_type: DatabaseType) -> DdlDialectProfile {
         }
 
         DuckDb | Questdb | Snowflake | Trino | PrestoSql | Hive | Kyuubi | Impala | Argo | Transwarp | Spark
-        | Bigquery | Spanner | Kylin | Ignite | Ignite3 | Oscar | Tdengine | Iotdb | Databricks | Jdbc | Odbc => {
+        | Bigquery | Spanner | Kylin | Ignite | Ignite3 | Oscar | Tdengine | Cnosdb | Iotdb | Databricks | Jdbc | Odbc => {
             conservative_ansi(db_type)
         }
 
