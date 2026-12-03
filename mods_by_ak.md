@@ -47,7 +47,7 @@ Removed — upstream now ships its own (header-cell sort button; note theirs col
 11. Dark-mode native dropdown fix
 Removed — upstream now styles native select popups for dark mode (color-scheme on :root/.dark plus option styling with popover tokens).
 
-13. VS Code-style Ctrl+D word/occurrence selection in the SQL editor
+13. VS Code-style Ctrl+D word/occurrence selection in the SQL editor — UPSTREAMED (upstream now ships the first-press-word parity, the Mod+D default and a literal-aware occurrence engine, selectNextLiteralOccurrence)
 First press selects the word at the caret, each further press adds the next occurrence as another cursor+selection, and the multi-selections copy/paste normally. The occurrence commands already existed on IntelliJ-style keys (Alt+J / Ctrl+G); the default is now Ctrl+D. "Duplicate line" (the same command as Copy line down) is unbound by default and still assignable; saved shortcuts migrate to the new pairing automatically.
 shortcutRegistry.ts, codemirrorSearchKeymap.ts, queryEditorOccurrenceSelection.ts (pre-existing), QueryEditor.vue
 
@@ -126,7 +126,7 @@ TableStructureEditor.vue, en.ts, zh-CN.ts, __tests__/TableStructureEditor.column
 A `hotfix` cargo profile (inherits release, no LTO + incremental + codegen-units 16, own target dir) cuts small-edit rebuilds from ~24 min to a few minutes — release's fat LTO + single codegen unit re-optimizes the whole dependency graph on every rebuild, and the embedded frontend forces one every build. Build from src-tauri: `pnpm build` then `cargo build --profile hotfix --features custom-protocol` — the feature flag is mandatory (without it the exe launches but serves the dev-server URL). Costs a few percent of Rust-side speed and a ~89 MB exe vs ~70.
 Cargo.toml (workspace root, [profile.hotfix])
 
-33. Uncheck-all in the result grid's Columns dropdown
+33. Uncheck-all in the result grid's Columns dropdown — UPSTREAMED (superseded by upstream's search-scoped column batch actions, #16087: toggleMatchedColumnsVisibility hides all matched columns, invertMatchedColumns covers the rest)
 "Hide all" unchecks everything in one batch next to Invert / Reset order / Show all (the first column stays checked — a fully unchecked state is unrepresentable downstream), riding the existing batch-visibility handles so every grid hosting the popover gets it. The mod's original "Show filtered only" button was retired when upstream's "Show selected" (#13367, v0.6.60) landed doing the same thing natively.
 DataGridColumnLayoutPopover.vue, en.ts, zh-CN.ts, __tests__/dataGridColumnLayoutPopover.spec.ts
 

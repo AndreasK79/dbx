@@ -41,29 +41,32 @@ import DataGridColumnLayoutPopover from "../DataGridColumnLayoutPopover.vue";
 
 const mountedApps: Array<{ app: App; host: HTMLElement }> = [];
 
-function columnLayoutOptions(itemCount: number): DataGridColumnLayoutOption[] {
+function columnLayoutOptions(itemCount: number, hiddenIndexes: readonly number[] = []): DataGridColumnLayoutOption[] {
+  const hidden = new Set(hiddenIndexes);
   return Array.from({ length: itemCount }, (_, index) => ({
     key: `column-${index}`,
     column: `column_${index}`,
     name: `column_${index}`,
     index,
-    visible: true,
+    visible: !hidden.has(index),
     displayPosition: index,
   }));
 }
 
-function createGrid(itemCount: number, optionsOverride: Partial<DataGridColumnLayoutHandle> = {}) {
-  const options = columnLayoutOptions(itemCount);
+function createGrid(itemCount: number, optionsOverride: Partial<DataGridColumnLayoutHandle> = {}, hiddenIndexes: readonly number[] = []) {
+  const options = columnLayoutOptions(itemCount, hiddenIndexes);
   const toggleColumnVisibility = vi.fn();
   const moveDisplayableColumn = vi.fn();
   const autoFitAllColumns = vi.fn();
   const hideColumns = vi.fn();
   const showAllColumns = vi.fn();
   const resetColumnWidths = vi.fn();
+  const showColumns = vi.fn();
+  const invertColumnVisibility = vi.fn();
   const grid: DataGridColumnLayoutHandle = {
-    visibleColumnCount: itemCount,
+    visibleColumnCount: itemCount - hiddenIndexes.length,
     displayableColumnCount: itemCount,
-    hiddenColumnCount: 0,
+    hiddenColumnCount: hiddenIndexes.length,
     orderedColumnLayoutOptions: options,
     filteredColumnLayoutOptions: (search) => {
       const normalizedSearch = search.trim().toLowerCase();
@@ -71,8 +74,9 @@ function createGrid(itemCount: number, optionsOverride: Partial<DataGridColumnLa
     },
     toggleColumnVisibility,
     hideColumns,
-    showAllColumns,
-    invertColumnVisibility: vi.fn(),
+    showColumns,
+    showAllColumns: vi.fn(),
+    invertColumnVisibility,
     hasCustomColumnOrder: false,
     moveDisplayableColumn,
     resetColumnOrder: vi.fn(),
@@ -81,7 +85,7 @@ function createGrid(itemCount: number, optionsOverride: Partial<DataGridColumnLa
     hasUserSizedColumns: true,
     ...optionsOverride,
   };
-  return { grid, moveDisplayableColumn, toggleColumnVisibility, autoFitAllColumns, hideColumns, showAllColumns, resetColumnWidths };
+  return { grid, moveDisplayableColumn, toggleColumnVisibility, autoFitAllColumns, resetColumnWidths, hideColumns, showColumns, invertColumnVisibility };
 }
 
 // https://github.com/t8y2/dbx/issues/9813
@@ -142,7 +146,8 @@ describe("column layout popover auto fit", () => {
   });
 });
 
-async function mountPopover(itemCount = 4, gridState = createGrid(itemCount)) {
+async function mountPopover(itemCount = 4, hiddenIndexes: readonly number[] = []) {
+  const gridState = createGrid(itemCount, {}, hiddenIndexes);
   const host = document.createElement("div");
   document.body.append(host);
   const app = createApp(DataGridColumnLayoutPopover, { grid: gridState.grid });
@@ -403,61 +408,87 @@ describe("data grid column layout popover", () => {
   });
 });
 
-describe("column layout popover bulk visibility actions", () => {
-  async function typeColumnSearch(host: HTMLElement, text: string) {
-    const search = host.querySelector<HTMLInputElement>("input")!;
-    expect(search).not.toBeNull();
-    search.value = text;
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-  }
+async function setColumnSearch(host: HTMLElement, value: string) {
+  const search = host.querySelector<HTMLInputElement>("input")!;
+  search.value = value;
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+}
 
-  it("hides every column in one batch from Hide all", async () => {
-    const { host, hideColumns, showAllColumns } = await mountPopover(4);
+// https://github.com/t8y2/dbx/issues/16087
+describe("search-scoped column batch actions", () => {
+  it("inverts only the fields matching the search", async () => {
+    const { host, invertColumnVisibility } = await mountPopover(4);
+    await setColumnSearch(host, "column_1");
 
-    const hideAll = host.querySelector<HTMLButtonElement>("[data-column-hide-all]")!;
-    expect(hideAll).not.toBeNull();
-    expect(hideAll.disabled).toBe(false);
-    hideAll.click();
+    host.querySelector<HTMLButtonElement>("[data-column-invert]")!.click();
+    expect(invertColumnVisibility).toHaveBeenCalledOnce();
+    expect(invertColumnVisibility).toHaveBeenCalledWith([1]);
+  });
 
+  it("keeps the global invert when no search is active", async () => {
+    const { host, invertColumnVisibility } = await mountPopover(4);
+
+    host.querySelector<HTMLButtonElement>("[data-column-invert]")!.click();
+    expect(invertColumnVisibility).toHaveBeenCalledOnce();
+    expect(invertColumnVisibility).toHaveBeenCalledWith();
+  });
+
+  it("select-all shows every matched field when some are hidden", async () => {
+    const { host, showColumns, hideColumns } = await mountPopover(4, [1, 2]);
+    await setColumnSearch(host, "column_");
+
+    host.querySelector<HTMLButtonElement>("[data-column-select-all]")!.click();
+    expect(showColumns).toHaveBeenCalledOnce();
+    expect(showColumns).toHaveBeenCalledWith([0, 1, 2, 3]);
+    expect(hideColumns).not.toHaveBeenCalled();
+  });
+
+  it("select-all hides every matched field when all are visible", async () => {
+    const { host, showColumns, hideColumns } = await mountPopover(4);
+    await setColumnSearch(host, "column_");
+
+    host.querySelector<HTMLButtonElement>("[data-column-select-all]")!.click();
     expect(hideColumns).toHaveBeenCalledOnce();
     expect(hideColumns).toHaveBeenCalledWith([0, 1, 2, 3]);
-    expect(showAllColumns).not.toHaveBeenCalled();
+    expect(showColumns).not.toHaveBeenCalled();
   });
 
-  it("disables Hide all when only one column is visible", async () => {
-    const gridState = createGrid(4);
-    gridState.grid.visibleColumnCount = 1;
-    gridState.grid.hiddenColumnCount = 3;
-    const { host } = await mountPopover(4, gridState);
+  it("uses the full matched set for virtualized field lists", async () => {
+    const { host, hideColumns } = await mountPopover(120);
+    await setColumnSearch(host, "column_1");
 
-    expect(host.querySelector<HTMLButtonElement>("[data-column-hide-all]")!.disabled).toBe(true);
+    const selectAll = host.querySelector<HTMLButtonElement>("[data-column-select-all]")!;
+    expect(selectAll.textContent).toContain("31/31");
+    selectAll.click();
+
+    const indexes = hideColumns.mock.calls[0]?.[0] as number[];
+    expect(indexes).toHaveLength(31); // column_1, column_10..19, column_100..119
+    expect(indexes).toContain(119);
   });
 
-  it("shows only the searched columns from Show selected", async () => {
-    const gridState = createGrid(4, { showOnlyColumns: vi.fn() });
-    const { host } = await mountPopover(4, gridState);
+  it("disables the batch actions when the search matches nothing", async () => {
+    const { host } = await mountPopover(4);
+    await setColumnSearch(host, "zzz");
 
-    await typeColumnSearch(host, "column_1");
-    const showSelected = host.querySelector<HTMLButtonElement>("[data-column-show-selected]")!;
-    expect(showSelected).not.toBeNull();
-    expect(showSelected.disabled).toBe(false);
-    showSelected.click();
-
-    expect(gridState.grid.showOnlyColumns).toHaveBeenCalledOnce();
-    expect(gridState.grid.showOnlyColumns).toHaveBeenCalledWith([1]);
+    expect(host.querySelector<HTMLButtonElement>("[data-column-select-all]")!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>("[data-column-invert]")!.disabled).toBe(true);
   });
 
-  it("keeps Show selected disabled until the search matches a column", async () => {
-    const gridState = createGrid(3, { showOnlyColumns: vi.fn() });
-    const { host } = await mountPopover(3, gridState);
+  it("disables the batch actions when the only visible column is the sole match", async () => {
+    const { host } = await mountPopover(3, [0, 1]);
+    await setColumnSearch(host, "column_2");
 
-    const showSelected = host.querySelector<HTMLButtonElement>("[data-column-show-selected]")!;
-    expect(showSelected.disabled).toBe(true);
-    showSelected.click();
-    expect(gridState.grid.showOnlyColumns).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLButtonElement>("[data-column-select-all]")!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>("[data-column-invert]")!.disabled).toBe(true);
+  });
 
-    await typeColumnSearch(host, "no-such-column");
-    expect(showSelected.disabled).toBe(true);
+  it("marks a partially selected match set as mixed", async () => {
+    const { host } = await mountPopover(4, [2]);
+    await setColumnSearch(host, "column_");
+
+    const selectAll = host.querySelector<HTMLButtonElement>("[data-column-select-all]")!;
+    expect(selectAll.getAttribute("aria-pressed")).toBe("mixed");
+    expect(selectAll.textContent).toContain("3/4");
   });
 });

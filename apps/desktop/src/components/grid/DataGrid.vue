@@ -139,6 +139,7 @@ import { uuid } from "@/lib/common/utils";
 import { generateCellValues, type CellValueGenerationKind, type CellValueGenerationOptions } from "@/lib/dataGrid/cellValueGeneration";
 import { MONGO_DOCUMENT_GRID_NULL, mongoDocumentGridClipboardText, mongoDocumentGridDisplayText, mongoDocumentGridEditorText, mongoDocumentGridExternalValue, mongoDocumentGridInputValue, mongoDocumentGridNumericValue, mongoDocumentRelaxedExtendedJson } from "@/lib/mongo/mongoDocumentValues";
 import { compactHeaderColumnType, formatMetadataColumnTypeLabel, isNumericColumnType, resolveDataGridTypeVisualKind, resolveHeaderColumnType, resolveResultColumnType, shortHeaderTypeName } from "@/lib/dataGrid/dataGridColumnType";
+import { displayColumnDataType } from "@/lib/database/postgresTypeDisplay";
 import { dedupeResultColumnNames } from "@/lib/sql/resultColumnNames";
 import { dataGridCellTextClass, dataGridTypeVisualClass } from "@/lib/dataGrid/dataGridCellTextVisual";
 import { DATA_GRID_TYPE_COLOR_KEYS, resolveActiveDataGridTypeColors } from "@/lib/dataGrid/dataGridTypeColorScheme";
@@ -1125,17 +1126,19 @@ function shortTypeName(t: string): string {
       return gaussdbMTypeDisplayName(t);
     }
   }
-  return shortHeaderTypeName(t);
+  // PostgreSQL metadata reports format_type() spellings; show pg_type.typname
+  // (udt_name) so headers agree with query-result types (#15861).
+  return shortHeaderTypeName(displayColumnDataType(resolvedDatabaseType.value, t));
 }
 
-function gaussdbMColumnType(dataType: string): string {
+function tableInfoColumnType(dataType: string): string {
   if (resolvedDatabaseType.value === "gaussdb") {
     const conn = resolvedConnectionConfig.value;
     if (conn?.driver_profile?.toLowerCase() === "gaussdb-m") {
       return gaussdbMTypeDisplayName(dataType);
     }
   }
-  return dataType;
+  return displayColumnDataType(resolvedDatabaseType.value, dataType);
 }
 
 function headerColumnSortable(actualColIdx: number): boolean {
@@ -2829,9 +2832,10 @@ const {
   isColumnVisible,
   toggleColumnVisibility,
   hideColumns: hideColumnsInLayout,
+  showColumns: showColumnsInLayout,
   showAllColumns: showAllColumnsInLayout,
   showOnlyColumns: showOnlyColumnsInLayout,
-  invertColumnVisibility,
+  invertColumnVisibility: invertColumnVisibilityInLayout,
   showColumn,
   persistColumnOrder,
   previewColumnOrder,
@@ -3438,6 +3442,16 @@ function hideSelectedColumns() {
   hideColumns(actualColumnIndexes);
 }
 
+function showColumns(columnIndexes: number[]) {
+  if (columnIndexes.length === 0) return;
+  applyColumnOrderChange(() => showColumnsInLayout(columnIndexes));
+  clearCellSelection();
+  void nextTick(() => {
+    scheduleColumnLayoutRefresh();
+    clampGridHorizontalScroll();
+  });
+}
+
 function showAllColumns() {
   applyColumnOrderChange(showAllColumnsInLayout);
   void nextTick(scheduleColumnLayoutRefresh);
@@ -3446,6 +3460,17 @@ function showAllColumns() {
 function showOnlyColumns(columnIndexes: number[]) {
   if (columnIndexes.length === 0) return;
   applyColumnOrderChange(() => showOnlyColumnsInLayout(columnIndexes));
+  clearCellSelection();
+  void nextTick(() => {
+    scheduleColumnLayoutRefresh();
+    clampGridHorizontalScroll();
+  });
+}
+
+// 反选会改变可见列集合，必须与批量隐藏走同一套选择重映射 + 刷新收敛管线。
+function invertColumnVisibility(columnIndexes?: number[]) {
+  if (columnIndexes !== undefined && columnIndexes.length === 0) return;
+  applyColumnOrderChange(() => invertColumnVisibilityInLayout(columnIndexes));
   clearCellSelection();
   void nextTick(() => {
     scheduleColumnLayoutRefresh();
@@ -5573,6 +5598,7 @@ function canEditCellItem(item: RowItem | undefined, columnIndex: number): boolea
     // A new Salesforce record cannot carry non-createable fields (Id, CreatedDate, …).
     if (isSalesforceNewRowReadonlyColumn(props.databaseType, sourceColumn, props.tableMeta?.columns ?? [])) return false;
   } else {
+    if (props.databaseType === "spark" && props.tableMeta?.primaryKeys.some((key) => key.toLowerCase() === sourceColumn.toLowerCase())) return false;
     if (isClickHouseExistingRowReadonlyColumn(props.databaseType, sourceColumn, props.tableMeta?.primaryKeys ?? [], props.tableMeta?.columns ?? [])) return false;
     if (isTdengineExistingRowReadonlyColumn(props.databaseType, column, props.tableMeta?.columns ?? [])) return false;
     if (isSalesforceExistingRowReadonlyColumn(props.databaseType, sourceColumn, props.tableMeta?.primaryKeys ?? [], props.tableMeta?.columns ?? [])) return false;
@@ -7680,6 +7706,10 @@ const selectionSummarySumText = computed(() => {
 const selectionSummaryAverageText = computed(() => {
   if (isSelectingCells.value) return "…";
   return formatSelectionAverage(selectionSummary.value?.average);
+});
+const selectionSummaryMedianText = computed(() => {
+  if (isSelectingCells.value) return "…";
+  return formatSelectionAverage(selectionSummary.value?.median);
 });
 const selectionSummaryMinText = computed(() => {
   if (isSelectingCells.value) return "…";
@@ -12162,6 +12192,16 @@ function generateSelectionMenuItems(disabled: boolean): ContextMenuItem[] {
       disabled,
     },
     {
+      label: t("grid.generateUuidV4Compact"),
+      action: () => applyGeneratedSelectionValue("uuid-compact"),
+      disabled,
+    },
+    {
+      label: t("grid.generateUuidV7Compact"),
+      action: () => applyGeneratedSelectionValue("uuid-v7-compact"),
+      disabled,
+    },
+    {
       label: t("grid.generateSnowflakeId"),
       action: () => applyGeneratedSelectionValue("snowflake"),
       disabled,
@@ -12776,7 +12816,7 @@ async function handleGridActionKeydown(event: KeyboardEvent) {
     await onToolbarRefresh();
     return;
   }
-  if (targetAllowsNativeClipboard) return;
+  if (targetAllowsNativeClipboard || (event.target instanceof Element && Boolean(event.target.closest("[data-grid-filter-workbench], [data-grid-text-filter-workbench]")))) return;
   if (target === gridRef.value && props.context === "table-data" && !editingCell.value && !isTransposeMode.value) {
     const shortcuts = settingsStore.editorSettings.shortcuts;
     const direction = matchesShortcut(event, shortcuts.selectNextGridColumn) ? 1 : matchesShortcut(event, shortcuts.selectPreviousGridColumn) ? -1 : 0;
@@ -15877,6 +15917,7 @@ defineExpose({
   isColumnVisible,
   toggleColumnVisibility,
   hideColumns,
+  showColumns,
   showAllColumns,
   showOnlyColumns,
   invertColumnVisibility,
@@ -16054,6 +16095,8 @@ function buildExtractorContextItems(destination: "copy" | "export" = "copy"): Co
     if (descriptor.separatorBefore) {
       separatorPending = items.length > 0;
     }
+    // The Copy menu presents the IN-list action beside the cell and row actions.
+    if (destination === "copy" && extractor === "sql-in-list") continue;
     const selected = extractor === selectedCopyPreference.value;
     const extractorItems: ContextMenuItem[] = [];
     if (extractor === "sql-inserts") {
@@ -16095,7 +16138,7 @@ function defaultCopyPreferenceContextItem(): ContextMenuItem {
   const extractorOptions = preference === "sql-inserts" ? sqlInsertExtractorOptions(settingsStore.editorSettings.dataGridExtractorOptions.sql.primaryKeyMode) : undefined;
   const disabled = preference === "smart" ? !canCopyWithExtractor("raw", extractorOptions) && !canCopyWithExtractor("tsv", extractorOptions) : !canCopyWithExtractor(preference, extractorOptions);
   return {
-    label: defaultCopyPreferenceLabel.value,
+    label: preference === "sql-in-list" ? t("grid.copySelectedValuesInList") : defaultCopyPreferenceLabel.value,
     action: () => void copyWithPreference(preference, extractorOptions),
     disabled,
     checked: true,
@@ -16126,6 +16169,13 @@ function copySubmenu(): ContextMenuItem {
     action: copyRow,
     disabled: () => !canCopyRow.value,
   });
+  if (!compatibilityReadOnly.value && selectedCopyPreference.value !== "sql-in-list" && settingsStore.editorSettings.dataGridVisibleCopyExtractors.includes("sql-in-list")) {
+    items.push({
+      label: t("grid.copySelectedValuesInList"),
+      action: () => void copyWithExtractor("sql-in-list"),
+      disabled: !canCopyWithExtractor("sql-in-list"),
+    });
+  }
   items.push({ label: "", separator: true });
   items.push(...buildExtractorContextItems());
   items.push({ label: "", separator: true });
@@ -18609,7 +18659,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
               :partitions-loading="partitioningLoading"
               :partitions-error="partitioningError"
               :is-protected-mongo-index="isProtectedMongoIndex"
-              :format-column-type="gaussdbMColumnType"
+              :format-column-type="tableInfoColumnType"
               :can-copy-index-sql="canCopyIndexSql"
               :can-copy-foreign-key-sql="canCopyForeignKeySql"
               :can-copy-constraint-sql="canCopyConstraintSql"
@@ -18748,6 +18798,8 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                       <DropdownMenuItem @click="applyGeneratedDetailValue('timestamp-ms')">{{ t("grid.generateCurrentTimestampMilliseconds") }}</DropdownMenuItem>
                       <DropdownMenuItem @click="applyGeneratedDetailValue('uuid')">{{ t("grid.generateUuidV4") }}</DropdownMenuItem>
                       <DropdownMenuItem @click="applyGeneratedDetailValue('uuid-v7')">{{ t("grid.generateUuidV7") }}</DropdownMenuItem>
+                      <DropdownMenuItem @click="applyGeneratedDetailValue('uuid-compact')">{{ t("grid.generateUuidV4Compact") }}</DropdownMenuItem>
+                      <DropdownMenuItem @click="applyGeneratedDetailValue('uuid-v7-compact')">{{ t("grid.generateUuidV7Compact") }}</DropdownMenuItem>
                       <DropdownMenuItem @click="applyGeneratedDetailValue('snowflake')">{{ t("grid.generateSnowflakeId") }}</DropdownMenuItem>
                       <DropdownMenuItem @click="openGenerateIncrementDialog('detail')">{{ t("grid.generateIncrementId") }}</DropdownMenuItem>
                     </DropdownMenuContent>
@@ -18870,6 +18922,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
         :selection-summary="selectionSummary"
         :selection-summary-sum-text="selectionSummarySumText"
         :selection-summary-average-text="selectionSummaryAverageText"
+        :selection-summary-median-text="selectionSummaryMedianText"
         :selection-summary-min-text="selectionSummaryMinText"
         :selection-summary-max-text="selectionSummaryMaxText"
         :selection-summary-count="selectionSummary?.numericCount ?? 0"

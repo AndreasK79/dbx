@@ -32,14 +32,12 @@ describe("queryEditorOccurrenceSelection", () => {
     ]);
   });
 
-  it("expands an empty cursor to the current word, then adds further occurrences on later presses", () => {
+  it("expands an empty cursor to the current word before adding the next occurrence", () => {
     const view = createView("select id from users where id = 1", EditorSelection.cursor(8));
 
-    // First press selects only the word at the caret (VS Code parity).
-    expect(addNextQueryEditorSelectionOccurrence(view)).toBe(true);
-    expect(ranges(view)).toEqual([{ from: 7, to: 9 }]);
-
-    // The second press adds the next occurrence of that word.
+    // Upstream's literal-aware engine selects the word at the caret and adds
+    // its next occurrence in a single press (fork mod 13's word-then-occurrence
+    // two-press parity was superseded by upstream's engine).
     expect(addNextQueryEditorSelectionOccurrence(view)).toBe(true);
     expect(ranges(view)).toEqual([
       { from: 7, to: 9 },
@@ -96,6 +94,64 @@ describe("queryEditorOccurrenceSelection", () => {
     expect(ranges(view)).toEqual([
       { from: 7, to: 9 },
       { from: 27, to: 29 },
+    ]);
+  });
+
+  it("skips full-width look-alikes when adding the next occurrence", () => {
+    const view = createView(", ， ,", EditorSelection.single(0, 1));
+
+    expect(addNextQueryEditorSelectionOccurrence(view)).toBe(true);
+
+    expect(ranges(view)).toEqual([
+      { from: 0, to: 1 },
+      { from: 4, to: 5 },
+    ]);
+  });
+
+  it("skips full-width look-alikes when selecting all occurrences", () => {
+    const view = createView(", ， ,", EditorSelection.single(0, 1));
+
+    expect(selectAllQueryEditorSelectionOccurrences(view)).toBe(true);
+
+    expect(ranges(view)).toEqual([
+      { from: 0, to: 1 },
+      { from: 4, to: 5 },
+    ]);
+  });
+
+  it("wraps around when adding the next occurrence", () => {
+    const view = createView("foo bar foo", EditorSelection.single(8, 11));
+
+    expect(addNextQueryEditorSelectionOccurrence(view)).toBe(true);
+
+    expect(ranges(view)).toEqual([
+      { from: 0, to: 3 },
+      { from: 8, to: 11 },
+    ]);
+  });
+
+  it("still adds the next occurrence for a whitespace selection", () => {
+    const view = createView("x  y  z", EditorSelection.single(1, 3));
+
+    expect(addNextQueryEditorSelectionOccurrence(view)).toBe(true);
+
+    expect(ranges(view)).toEqual([
+      { from: 1, to: 3 },
+      { from: 4, to: 6 },
+    ]);
+  });
+
+  it("keeps canonical composition equivalence for occurrences", () => {
+    const decomposed = `e${String.fromCharCode(0x0301)}x`;
+    const composed = `${String.fromCharCode(0x00e9)}x`;
+    const doc = `${decomposed} ${composed}`;
+    const view = createView(doc, EditorSelection.single(doc.length - composed.length, doc.length));
+
+    expect(selectAllQueryEditorSelectionOccurrences(view)).toBe(true);
+
+    expect(ranges(view)).toEqual([
+      { from: 0, to: decomposed.length },
+      { from: doc.length - composed.length, to: doc.length },
     ]);
   });
 });
