@@ -1073,7 +1073,6 @@ impl PoolActivity {
         self.last_used_at_ms.fetch_max(pool_activity_now_ms(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn elapsed(&self) -> Duration {
         Duration::from_millis(
             pool_activity_now_ms().saturating_sub(self.last_used_at_ms.load(std::sync::atomic::Ordering::Relaxed)),
@@ -3088,6 +3087,18 @@ impl AppState {
         let connections = self.connections.clone();
         let running_queries = self.running_queries.clone();
         let liveness = self.connection_liveness.clone();
+        let pool_activity = self.pool_activity.clone();
+        // Shared MySQL/PostgreSQL pools stop being keepalive-pinged once they
+        // have gone `idle_reclaim_secs` without any query activity, letting
+        // their driver reclaim the idle physical connections (a ping checks a
+        // connection out and returns it, resetting the driver's idle clock and
+        // pinning one connection per pool on the server forever). Session pools
+        // keep pinging: their single connection is deliberately pinned
+        // (temporary tables, SET state, transactions).
+        let idle_reclaim_secs = shared_pool_idle_reclaim_secs(config);
+        let idle_reclaim =
+            matches!(target.as_ref(), Some(KeepaliveTarget::Mysql(_)) | Some(KeepaliveTarget::Postgres(_)))
+                && !is_session_scoped_pool_key(&key);
         // Liveness is keyed by connection, not by pool: pool keys are per session/role/
         // database derived, so only the connection id identifies "this connection is gone".
         let connection_id = config.id.clone();
@@ -3106,6 +3117,20 @@ impl AppState {
 
                 if running_queries.is_pool_active(&key) {
                     continue;
+                }
+
+                if idle_reclaim {
+                    let pool_idle =
+                        pool_activity.read().await.get(&key).map(|activity| activity.elapsed());
+                    if pool_idle.is_some_and(|idle| idle >= Duration::from_secs(idle_reclaim_secs)) {
+                        // MySQL: the ping was the only thing keeping the inactive-TTL
+                        // sweeper (pool min bound 0) from reclaiming the connection.
+                        // PostgreSQL: deadpool has no sweeper of its own, so reclaim here.
+                        if let Some(KeepaliveTarget::Postgres(pool)) = target.as_ref() {
+                            db::postgres::reclaim_idle_connections(pool, Duration::from_secs(idle_reclaim_secs));
+                        }
+                        continue;
+                    }
                 }
 
                 if let Some(target) = target.as_mut() {
@@ -8972,6 +8997,22 @@ fn postgres_pool_max_connections_for_session(client_session_id: Option<&str>) ->
     }
 }
 
+/// Seconds without any query activity after which a shared (non-session)
+/// MySQL or PostgreSQL pool stops being keepalive-pinged and lets its driver
+/// reclaim idle physical connections.
+///
+/// Mirrors the MySQL driver's 30 s floor for `idle_timeout_secs`. PostgreSQL
+/// has no driver-level convention (the setting was previously not wired there
+/// at all), so sub-30 s values — and 0 — fall back to the setting's UI
+/// default of 60 s instead of disabling reclaim.
+fn shared_pool_idle_reclaim_secs(config: &ConnectionConfig) -> u64 {
+    if config.idle_timeout_secs >= 30 {
+        config.idle_timeout_secs
+    } else {
+        60
+    }
+}
+
 fn redis_cluster_transport_prefix(connection_id: &str) -> String {
     format!("{connection_id}:redis-cluster:")
 }
@@ -13263,6 +13304,23 @@ sleep 30
             super::base_pool_key_for(Some(DatabaseType::Jdbc), "jdbc-conn", Some("analytics"), false),
             "jdbc-conn"
         );
+    }
+
+    #[test]
+    fn shared_pool_idle_reclaim_secs_follows_the_idle_timeout_setting() {
+        let mut config = mysql_config(None);
+        // The UI default (60 s) passes straight through.
+        config.idle_timeout_secs = 60;
+        assert_eq!(super::shared_pool_idle_reclaim_secs(&config), 60);
+        // Larger configured values are honored for both drivers.
+        config.idle_timeout_secs = 300;
+        assert_eq!(super::shared_pool_idle_reclaim_secs(&config), 300);
+        // Sub-30 s values and 0 fall back to the UI default instead of
+        // disabling reclaim (PostgreSQL had no driver-level convention).
+        config.idle_timeout_secs = 10;
+        assert_eq!(super::shared_pool_idle_reclaim_secs(&config), 60);
+        config.idle_timeout_secs = 0;
+        assert_eq!(super::shared_pool_idle_reclaim_secs(&config), 60);
     }
 
     #[test]

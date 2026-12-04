@@ -2832,6 +2832,28 @@ pub async fn connect_with_max_connections(
     connect_with_optional_local_timezone_with_max_connections(url, fallback_timeout, None, max_connections).await
 }
 
+/// Reclaims physical connections that have been parked idle in a shared
+/// (non-session) PostgreSQL pool for longer than `idle`.
+///
+/// Only connections currently sitting in the pool are examined — checked-out
+/// connections (including any holding an open transaction) are never touched.
+/// Shared pools are stateless between checkouts, so dropping an idle
+/// connection is safe: the next query takes the normal checkout path and
+/// transparently reconnects. Session-scoped pools (one pinned connection
+/// carrying temporary tables, `SET` state, transactions) must never call this.
+///
+/// `retain` holds deadpool's slot lock only for the duration of the predicate
+/// (a metrics comparison), so calling it from async context is fine.
+pub fn reclaim_idle_connections(pool: &Pool, idle: Duration) -> usize {
+    // Keep = idle for less than the threshold; everything older is removed
+    // and dropped, which closes the underlying tokio-postgres socket.
+    let removed = pool.retain(|_, metrics| metrics.last_used() < idle).removed.len();
+    if removed > 0 {
+        log::debug!("Reclaimed {removed} idle PostgreSQL connection(s) after {idle:?} without a query");
+    }
+    removed
+}
+
 /// Test-only thin wrappers (the library now connects through
 /// `connect_with_max_connections`, which carries the pool bound).
 #[cfg(test)]

@@ -2639,6 +2639,26 @@ fn mysql_setup_probe_fallback_mode(setup_mode: MySqlSetupMode, url: &str, error:
     error.to_ascii_lowercase().contains("server error").then_some(MySqlSetupMode::Compatible)
 }
 
+/// Lower pool bound for a MySQL pool of `max_connections` connections.
+///
+/// mysql_async's inactive-TTL sweeper only reclaims connections above the
+/// pool's lower bound. Session pools (`max_connections == 1`, built by
+/// `mysql_pool_max_connections_for_session`) pin their single connection on
+/// purpose — session state (TEMPORARY TABLEs, user variables, preserved
+/// transactions) lives on it, so they keep `min = 1` and the sweeper leaves
+/// them alone. Shared base/metadata pools are stateless between checkouts:
+/// `min = 0` lets the sweeper reclaim even the last idle connection once dbx's
+/// keepalive has stopped refreshing it, so a browsed database no longer pins
+/// one `Sleep` connection on the server forever. The next query transparently
+/// reconnects through the normal checkout path.
+fn pool_min_bound(max_connections: usize) -> usize {
+    if max_connections == 1 {
+        1
+    } else {
+        0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_pool(
     url: &str,
@@ -2695,7 +2715,10 @@ fn create_pool_with_reset_mode(
     let inactive_ttl =
         idle_timeout_secs.filter(|&s| s >= 30).map(Duration::from_secs).unwrap_or(Duration::from_secs(300));
     let pool_opts = mysql_async::PoolOpts::new()
-        .with_constraints(mysql_async::PoolConstraints::new(1, max_connections).unwrap())
+        .with_constraints(
+            mysql_async::PoolConstraints::new(pool_min_bound(max_connections), max_connections)
+                .expect("max_connections >= 1"),
+        )
         .with_inactive_connection_ttl(inactive_ttl)
         .with_reset_connection(reset_mode.reset_connection(max_connections));
     let setup_queries = match (setup_database, setup_mode) {
@@ -8700,6 +8723,19 @@ mod tests {
         assert!(!pool.is_client_session_pool());
         assert!(pool.clone().is_stateless_http_tunnel());
         assert!(super::MySqlPool::new("mysql://root@127.0.0.1:3306", 1).is_client_session_pool());
+    }
+
+    #[test]
+    fn shared_pools_let_the_ttl_sweeper_reclaim_the_last_idle_connection() {
+        // Session pools (max == 1) keep their pinned connection.
+        assert_eq!(super::pool_min_bound(1), 1);
+        // Shared base/metadata pools start at an empty lower bound so the
+        // inactive-TTL sweeper can reclaim every idle connection.
+        assert_eq!(super::pool_min_bound(10), 0);
+        assert_eq!(super::pool_min_bound(2), 0);
+        let constraints = mysql_async::PoolConstraints::new(super::pool_min_bound(10), 10).expect("10 >= 1");
+        assert_eq!(constraints.min(), 0);
+        assert_eq!(constraints.max(), 10);
     }
 
     #[test]
