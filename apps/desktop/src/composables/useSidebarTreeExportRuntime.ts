@@ -376,6 +376,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     if (format === "json") return "JSON";
     if (format === "ndjson") return "NDJSON";
     if (format === "bson" || format === "bson.gz") return "MongoDB BSON dump";
+    if (format === "js") return "MongoDB JavaScript (mongosh)";
     if (format === "xlsx") return "Excel";
     return "SQL";
   }
@@ -638,6 +639,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
         csvIncludeHeader: target.csvIncludeHeader,
         nullLiteral: target.nullLiteral,
         columns: queryColumns,
+        columnTypes: format === "xlsx" && target.databaseType === "postgres" ? exportColumnInfos?.map((column) => (column.data_type.trim().toLowerCase() === "bytea" ? column.data_type : undefined)) : undefined,
         columnComments,
         headerCommentRows: format === "xlsx" ? xlsxHeaderUsesCommentRows(headerMode) : undefined,
         autoFilter: format === "xlsx" ? autoFilter : undefined,
@@ -821,7 +823,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     if (mode === "immediate") await completion;
   }
 
-  async function exportQueuedMongoCollection(outputFormat: "csv" | "ndjson" | "bson" | "bsonGzip") {
+  async function exportQueuedMongoCollection(outputFormat: api.MongoExportFormat | "bsonGzip") {
     const node = activeNode.value;
     if (node.type !== "mongo-collection" || !node.connectionId || !node.database) return;
     const connectionId = node.connectionId;
@@ -900,7 +902,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
     if (mode === "immediate") await completion;
   }
 
-  async function exportMongoCollection(outputFormat: "csv" | "ndjson" | "bson" | "bsonGzip") {
+  async function exportMongoCollection(outputFormat: api.MongoExportFormat | "bsonGzip") {
     if (isTauriRuntime()) return exportQueuedMongoCollection(outputFormat);
     const node = activeNode.value;
     if (node.type !== "mongo-collection" || !node.connectionId || !node.database) return;
