@@ -122,7 +122,7 @@ describe("migration store", () => {
       .fn()
       .mockRejectedValueOnce(Object.assign(new Error("unavailable"), { backendError: { code: "KEY_PROVIDER_UNAVAILABLE", detail: "safe detail" } }))
       .mockResolvedValue(done());
-    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn(), migrationRetry: vi.fn(), migrationCleanupBackups: vi.fn() });
+    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn(), migrationRetry: vi.fn(), migrationCleanupBackups: vi.fn() }, { statusProbeRetryDelaysMs: [] });
     await store.initialize();
     expect(store.state.error).toBe("statusFailed");
     expect(store.state.errorCode).toBeNull();
@@ -133,11 +133,44 @@ describe("migration store", () => {
     expect(status).toHaveBeenNthCalledWith(1, false);
     expect(status).toHaveBeenNthCalledWith(2, true);
   });
+
+  it("auto-retries a startup transport failure until the status probe responds", async () => {
+    const status = vi.fn().mockRejectedValueOnce(new Error("state not managed")).mockRejectedValueOnce(new Error("database is locked")).mockResolvedValue(done());
+    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn(), migrationRetry: vi.fn(), migrationCleanupBackups: vi.fn() }, { statusProbeRetryDelaysMs: [0, 0] });
+    await store.initialize();
+    expect(status).toHaveBeenCalledTimes(3);
+    expect(status).toHaveBeenNthCalledWith(1, false);
+    expect(status).toHaveBeenNthCalledWith(2, false);
+    expect(store.state.error).toBeNull();
+    expect(store.completed.value).toBe(true);
+    expect(store.blocking.value).toBe(false);
+  });
+
+  it("keeps the status retry path on the explicit retry flag across automatic attempts", async () => {
+    const status = vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(done());
+    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn(), migrationRetry: vi.fn(), migrationCleanupBackups: vi.fn() }, { statusProbeRetryDelaysMs: [0] });
+    await store.retryStatus();
+    expect(status).toHaveBeenNthCalledWith(1, true);
+    expect(status).toHaveBeenNthCalledWith(2, true);
+    expect(store.completed.value).toBe(true);
+  });
+
+  it("surfaces the manual retry action after exhausting automatic status probes", async () => {
+    const status = vi.fn().mockRejectedValue(new Error("backend did not start"));
+    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn(), migrationRetry: vi.fn(), migrationCleanupBackups: vi.fn() }, { statusProbeRetryDelaysMs: [0, 0] });
+    await store.initialize();
+    expect(status).toHaveBeenCalledTimes(3);
+    expect(store.state.error).toBe("statusFailed");
+    expect(store.blocking.value).toBe(true);
+    expect(JSON.stringify(store.diagnostic())).not.toContain("backend did not start");
+    await store.retryStatus();
+    expect(status).toHaveBeenCalledTimes(6);
+  });
   it("discards arbitrary transport exception values in state and diagnostics", async () => {
     const secret = "password=DO_NOT_EXPOSE";
     const failure = Object.assign(new Error(secret), { backendError: { code: secret, detail: secret } });
     const status = vi.fn().mockRejectedValue(failure);
-    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn().mockRejectedValue(failure), migrationRetry: vi.fn().mockRejectedValue(failure), migrationCleanupBackups: vi.fn().mockRejectedValue(failure) });
+    const store = useMigrationStore({ migrationStatus: status, migrationStart: vi.fn().mockRejectedValue(failure), migrationRetry: vi.fn().mockRejectedValue(failure), migrationCleanupBackups: vi.fn().mockRejectedValue(failure) }, { statusProbeRetryDelaysMs: [] });
     for (const action of [store.initialize, store.start, store.retry, store.cleanup]) {
       await action();
       expect(JSON.stringify(store.state)).not.toContain(secret);

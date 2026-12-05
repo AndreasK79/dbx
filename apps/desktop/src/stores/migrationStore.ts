@@ -4,8 +4,22 @@ import type { MigrationPreflight, MigrationReport, CredentialResetPreparation, C
 
 type MigrationApi = Pick<typeof api, "migrationStatus" | "migrationStart" | "migrationRetry" | "migrationCleanupBackups"> & Partial<Pick<typeof api, "migrationPrepareCredentialReset" | "migrationResetCredentials">>;
 
+export interface MigrationStoreOptions {
+  /**
+   * Delay before each automatic retry of the status probe after a transport
+   * failure. The startup probe races native setup (the main window is shown
+   * before the backend manages its state, so the invoke rejects until setup
+   * finishes; the first launch after an upgrade is the slowest), and a
+   * transiently busy database produces the same rejection. Override for tests.
+   */
+  statusProbeRetryDelaysMs?: readonly number[];
+}
+
+const DEFAULT_STATUS_PROBE_RETRY_DELAYS_MS: readonly number[] = [500, 1500, 4000];
+
 // Each startup boundary owns its state; an action failure never erases its report.
-export function useMigrationStore(backend: MigrationApi = api) {
+export function useMigrationStore(backend: MigrationApi = api, options: MigrationStoreOptions = {}) {
+  const statusProbeRetryDelays = options.statusProbeRetryDelaysMs ?? DEFAULT_STATUS_PROBE_RETRY_DELAYS_MS;
   const state = reactive<{
     resetPreparation: CredentialResetPreparation | null;
     resetReport: CredentialResetReport | null;
@@ -42,13 +56,28 @@ export function useMigrationStore(backend: MigrationApi = api) {
     state.errorCode = state.status.errorCode ?? null;
     state.errorMessage = state.status.errorMessage ?? null;
   }
+  // Transport rejections during startup are expected to clear once native
+  // setup finishes, so a short bounded retry keeps the wizard on its normal
+  // checking screen instead of surfacing the manual-retry error. Only this
+  // read-only probe retries; the failure still surfaces after the last attempt.
+  async function probeStatusWithTransientRetry(retry: boolean) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await refreshStatus(retry);
+        return;
+      } catch (error) {
+        if (attempt >= statusProbeRetryDelays.length) throw error;
+        await new Promise((resolve) => setTimeout(resolve, statusProbeRetryDelays[attempt]));
+      }
+    }
+  }
   async function checkStatus(retry: boolean) {
     if (state.busy || (state.loading && state.status !== null)) return;
     state.resetPreparation = null;
     state.loading = true;
     clearError();
     try {
-      await refreshStatus(retry);
+      await probeStatusWithTransientRetry(retry);
       state.step = completed.value ? 3 : 1;
       // A completed migration only needs the success page in the session that
       // performed it. On later launches, retained backups are recovery assets,
