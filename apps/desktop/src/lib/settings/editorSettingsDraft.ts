@@ -17,6 +17,7 @@ import { normalizeConnectTimeoutSecs, normalizeIdleDisconnectSecs, normalizeKeep
 export const EDITOR_SETTINGS_DRAFT_KEYS = [
   "fontFamily",
   "fontSize",
+  "sqlLineHeight",
   "tableFontFamily",
   "uiFontFamily",
   "uiScale",
@@ -110,6 +111,7 @@ export const EDITOR_SETTINGS_DRAFT_KEYS = [
   "dataGridCrosshairColBg",
   "dataGridStripedRows",
   "dataGridZebraRowBg",
+  "dataGridResultBackground",
   "pageSize",
   "tableOpenPageSize",
   "tableOpenSortMode",
