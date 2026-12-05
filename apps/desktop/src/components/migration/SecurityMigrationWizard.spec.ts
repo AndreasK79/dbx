@@ -15,7 +15,7 @@ vi.mock("@/lib/export/saveTextFile", () => ({ saveTextFile: mocks.save }));
 describe("migration failure actions", () => {
   it("shows a redacted diagnostic even when file saving fails and routes status retries correctly", async () => {
     const backend = { migrationStatus: vi.fn().mockRejectedValue(new Error("private transport detail")), migrationStart: vi.fn(), migrationRetry: vi.fn(), migrationCleanupBackups: vi.fn() };
-    const store = useMigrationStore(backend);
+    const store = useMigrationStore(backend, { statusProbeRetryDelaysMs: [] });
     await store.initialize();
     store.state.step = 2;
     const root = document.createElement("div");
