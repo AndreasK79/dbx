@@ -15,9 +15,10 @@ import { createSnippetMenuState } from "@/lib/editor/queryEditorSnippetMenu";
 import { currentStatementFrameLayer } from "@/lib/editor/codemirrorCurrentStatementFrameLayer";
 import { createSqlAliasHighlights } from "@/lib/editor/codemirrorSqlAliasHighlights";
 import { elasticsearchLanguage } from "@/lib/elasticsearch/elasticsearchLanguage";
-import { createDbxCodeMirrorSqlDialect, supportsQueryEditorSqlLanguage } from "@/lib/editor/codemirrorSqlDialect";
+import { createDbxCodeMirrorSqlDialect, sqlRegionDialectSpec, supportsQueryEditorSqlLanguage } from "@/lib/editor/codemirrorSqlDialect";
 import { createLargeDocumentSqlLanguage } from "@/lib/editor/codemirrorLargeDocumentSqlLanguage";
 import { createSqlWindowTreeParser } from "@/lib/editor/codemirrorSqlWindowTree";
+import { sqlRegionDialect } from "@/lib/editor/sqlRegionFoldRanges";
 import { graphQueryLanguage, isGraphQueryDatabase } from "@/lib/graph/graphQueryLanguage";
 import { getGraphFunctionSignatureHelp } from "@/lib/graph/graphSignatureHelp";
 import { sqlSemanticTableNameSpansForSyntaxTree } from "@/lib/editor/codemirrorSqlSemanticHighlight";
@@ -28,7 +29,7 @@ import type { StatementExecutionMarker } from "@/lib/tabs/tabPresentation";
 import { resolveSqlDialectId } from "@/lib/sql/semantic/dialect";
 import type { DatabaseType } from "@/types/database";
 import type { ComputedRef } from "vue";
-import type { EditorView as EditorViewType } from "@codemirror/view";
+import type { EditorView as EditorViewType, Tooltip, ViewUpdate } from "@codemirror/view";
 import type { Composer } from "vue-i18n";
 import { DEFAULT_EDITOR_SETTINGS, type useSettingsStore } from "@/stores/settingsStore";
 import type { QueryEditorProps } from "./queryEditorTypes";
@@ -418,29 +419,84 @@ export function configureQueryEditorSqlExtensions(options: QueryEditorSqlExtensi
   // runtime fills its module bindings asynchronously.
   codeMirrorRuntime.snippetMenu = createSnippetMenuState({ StateEffect, StateField }, (state) => codeMirrorRuntime.codeMirrorCompletionStatus?.(state) ?? null);
 
+  const setCompletionLoading = StateEffect.define<Tooltip | null>();
+  const completionLoading = StateField.define<Tooltip | null>({
+    create: () => null,
+    update(previous, transaction) {
+      for (const effect of transaction.effects) {
+        if (effect.is(setCompletionLoading)) return effect.value;
+      }
+      return transaction.docChanged || transaction.selection ? null : previous;
+    },
+    provide: (field) => showTooltip.from(field),
+  });
+  const completionLoadingPlugin = ViewPlugin.fromClass(
+    class {
+      private timer: ReturnType<typeof setTimeout> | undefined;
+
+      private loading(view: EditorViewType) {
+        return view.hasFocus && options.modules.completionStatus(view.state) === "pending" && options.modules.currentCompletions(view.state).length === 0;
+      }
+
+      update(update: ViewUpdate) {
+        const loading = this.loading(update.view);
+        if (update.docChanged || update.selectionSet || !loading) this.destroy();
+        if (this.timer !== undefined || loading === !!update.state.field(completionLoading)) return;
+
+        const { view } = update;
+        this.timer = setTimeout(
+          () => {
+            this.timer = undefined;
+            const tooltip: Tooltip | null = this.loading(view)
+              ? {
+                  pos: view.state.selection.main.head,
+                  above: true,
+                  create: () => {
+                    const dom = view.dom.ownerDocument.createElement("div");
+                    dom.className = "cm-completion-loading";
+                    dom.setAttribute("role", "status");
+                    dom.textContent = t("common.loading");
+                    return { dom };
+                  },
+                }
+              : null;
+            view.dispatch({ effects: setCompletionLoading.of(tooltip) });
+          },
+          this.loading(view) ? 150 : 0,
+        );
+      }
+
+      destroy() {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+      }
+    },
+  );
+  const completionLoadingTheme = EditorView.baseTheme({
+    ".cm-completion-loading": { padding: "3px 8px", pointerEvents: "none" },
+  });
+
   codeMirrorRuntime.buildSqlCompletionExtension = () => {
     if (!supportsQueryEditorSqlLanguage(props.databaseType)) return [];
-    return [
-      codeMirrorRuntime.snippetMenu?.extensions ?? [],
-      autocompletion({
-        activateOnTyping: true,
-        // DBeaver-style auto-activation delay: typing bursts do not pop the list
-        // until the pause elapses (#15340). CodeMirror treats this as the gap
-        // between the last keystroke and activation.
-        activateOnTypingDelay: Math.max(0, Number.isFinite(settingsStore.editorSettings.completionAutoActivationDelayMs) ? settingsStore.editorSettings.completionAutoActivationDelayMs : DEFAULT_EDITOR_SETTINGS.completionAutoActivationDelayMs),
-        defaultKeymap: false,
-        selectOnOpen: settingsStore.editorSettings.selectFirstCompletionOnOpen,
-        compareCompletions: (a, b) => compareSqlCompletions(a, b, settingsStore.editorSettings.sortCompletionColumnsAlphabetically),
-        // Keep normal completion lists virtualized; batch-field selection needs every row in the DOM.
-        maxRenderedOptions: batchSelection.expandedRendering ? Number.MAX_SAFE_INTEGER : 100,
-        optionClass: (completion) => ((completion as QueryCompletionOption).dbxBatchColumnSelectionAction ? "cm-batch-column-selection-action" : ""),
-        addToOptions: [
-          { position: 5, render: renderBatchColumnSelectionActionMarker },
-          { position: 10, render: renderBatchColumnSelectionCheckbox },
-        ],
-        override: [async (context: CompletionContext) => provideSqlCompletions(context)],
-      }),
-    ];
+    const completionExtension = autocompletion({
+      activateOnTyping: true,
+      // DBeaver-style auto-activation delay: typing bursts do not pop the list
+      // until the pause elapses (#15340). CodeMirror treats this as the gap
+      // between the last keystroke and activation.
+      activateOnTypingDelay: Math.max(0, Number.isFinite(settingsStore.editorSettings.completionAutoActivationDelayMs) ? settingsStore.editorSettings.completionAutoActivationDelayMs : DEFAULT_EDITOR_SETTINGS.completionAutoActivationDelayMs),
+      defaultKeymap: false,
+      selectOnOpen: settingsStore.editorSettings.selectFirstCompletionOnOpen,
+      compareCompletions: (a, b) => compareSqlCompletions(a, b, settingsStore.editorSettings.sortCompletionColumnsAlphabetically),
+      // Keep normal completion lists virtualized; batch-field selection needs every row in the DOM.
+      maxRenderedOptions: batchSelection.expandedRendering ? Number.MAX_SAFE_INTEGER : 100,
+      optionClass: (completion) => ((completion as QueryCompletionOption).dbxBatchColumnSelectionAction ? "cm-batch-column-selection-action" : ""),
+      addToOptions: [
+        { position: 5, render: renderBatchColumnSelectionActionMarker },
+        { position: 10, render: renderBatchColumnSelectionCheckbox },
+      ],
+      override: [async (context: CompletionContext) => provideSqlCompletions(context)],
+    });
+    return [codeMirrorRuntime.snippetMenu?.extensions ?? [], completionExtension, ...(props.databaseType === "saphana" ? [completionLoading, completionLoadingPlugin, completionLoadingTheme] : [])];
   };
 
   const shellLineCommentHighlightPlugin = createShellLineCommentHighlight({ ViewPlugin, Decoration, highlightingFor, syntaxTree });
@@ -451,18 +507,19 @@ export function configureQueryEditorSqlExtensions(options: QueryEditorSqlExtensi
   });
 
   codeMirrorRuntime.buildSqlLanguageExtension = () => {
+    const syntaxDialect = options.sqlSyntaxDialect?.() ?? props.syntaxDialect ?? props.dialect;
+    const dialect = createDbxCodeMirrorSqlDialect(langSql, syntaxDialect, props.databaseType, sqlDriverProfile.value);
     const commentDatabaseType = queryEditorStatementDatabaseType(props.databaseType, props.mongoQueryLanguage);
     return [
+      sqlRegionDialect.of(sqlRegionDialectSpec(dialect, syntaxDialect, props.databaseType)),
       props.databaseType === "elasticsearch" || props.databaseType === "easysearch"
-        ? elasticsearchLanguage(createDbxCodeMirrorSqlDialect(langSql, options.sqlSyntaxDialect?.() ?? props.syntaxDialect ?? props.dialect, props.databaseType, sqlDriverProfile.value).language.parser, () => !boundedAnalysisEnabled())
+        ? elasticsearchLanguage(dialect.language.parser, () => !boundedAnalysisEnabled())
         : isGraphQueryDatabase(props.databaseType)
           ? graphQueryLanguage(props.databaseType)
           : supportsQueryEditorSqlLanguage(props.databaseType)
             ? syntaxParsingEnabled()
-              ? langSql.sql({
-                  dialect: createDbxCodeMirrorSqlDialect(langSql, options.sqlSyntaxDialect?.() ?? props.syntaxDialect ?? props.dialect, props.databaseType, sqlDriverProfile.value, sqlStatementParameterOptions()),
-                })
-              : createLargeDocumentSqlLanguage(langSql, options.sqlSyntaxDialect?.() ?? props.syntaxDialect ?? props.dialect, props.databaseType, sqlStatementParameterOptions())
+              ? langSql.sql({ dialect: createDbxCodeMirrorSqlDialect(langSql, syntaxDialect, props.databaseType, sqlDriverProfile.value, sqlStatementParameterOptions()) })
+              : createLargeDocumentSqlLanguage(langSql, syntaxDialect, props.databaseType, sqlStatementParameterOptions())
             : [],
       // Non-SQL editors (MongoDB shell) keep the SQL grammar for highlighting, so override the
       // comment marker that toggleLineComment reads from language data.

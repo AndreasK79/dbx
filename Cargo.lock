@@ -2263,7 +2263,7 @@ dependencies = [
 
 [[package]]
 name = "dbx-cli"
-version = "0.4.148"
+version = "0.4.149"
 dependencies = [
  "async-trait",
  "dbx-core",
@@ -2479,6 +2479,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -2610,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "dbx-mcp"
-version = "0.4.148"
+version = "0.4.149"
 dependencies = [
  "async-trait",
  "axum",

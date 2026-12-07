@@ -48,6 +48,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertTriangle,
+  BarChart3,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -163,7 +164,16 @@ import { constraintsForConstraintsTab } from "@/lib/table/constraintPresentation
 import { PARTITION_TREE_INDENT_PX, flattenPgPartitionNodes, pgPartitionBoundText, pgPartitionKindLabelKey, pgPartitionNodeBoundText, pgPartitionRowHint, splitPgPartitionBoundValues, visiblePgPartitionRows, type PgPartitionTreeRow } from "@/lib/table/pgPartitionPresentation";
 import { formatBytes } from "@/lib/database/serverMetrics";
 import { hasTableStructureRefreshWork, unloadedTableStructureRefreshScope, visibleTableStructureRefreshScope, type TableStructureRefreshScope } from "@/lib/table/tableStructureMetadataLoading";
-import { canAddTableStructureColumn, getTableStructureCapabilities, hasLocalTableColumnOrderChange, isPhysicalTableColumnOrderChange, localTableColumnDatabaseOrder, sanitizeStructureIndexesForCapabilities, supportsLocalTableColumnReorder } from "@/lib/table/tableStructureCapabilities";
+import {
+  canAddTableStructureColumn,
+  getTableStructureCapabilities,
+  hasLocalTableColumnOrderChange,
+  hasTableStructureDatabaseContext,
+  isPhysicalTableColumnOrderChange,
+  localTableColumnDatabaseOrder,
+  sanitizeStructureIndexesForCapabilities,
+  supportsLocalTableColumnReorder,
+} from "@/lib/table/tableStructureCapabilities";
 import { sortStructureIndexesByColumns, type StructureIndexColumnSort } from "@/lib/table/structureIndexSort";
 import { getConcurrentIndexAvailability, concurrentIndexNamesInStatements, normalizeUnsupportedConcurrentIndexes, type ConcurrentIndexAvailability } from "@/lib/table/concurrentIndexAvailability";
 import { orderedColumnIndexes, uniqueDataGridColumnOrderKeys } from "@/lib/dataGrid/dataGridColumnOrder";
@@ -614,7 +624,7 @@ function getStructureColumns(request: StructureDdlRequest) {
 async function fetchDdl(force = false, options?: { preserveDraft?: boolean }) {
   const refreshAfterIndexChange = ddlNeedsRefresh.value;
   const forceLoad = force || refreshAfterIndexChange;
-  if (!props.connectionId || !props.database || !props.tableName || (!forceLoad && ddlFetched.value) || !tableMetadataCapabilities.value.ddl) return;
+  if (!props.connectionId || !hasStructureDatabaseContext.value || !props.tableName || (!forceLoad && ddlFetched.value) || !tableMetadataCapabilities.value.ddl) return;
   const initialDdlDraft = ddlDraft.value;
   const preserveDraft = options?.preserveDraft || refreshAfterIndexChange;
   const canReplaceDraft = () => {
@@ -946,8 +956,10 @@ function openPartitionRowOperation(mode: TablePartitionOperationKind, row: PgPar
   openPartitionDialog(mode);
   partitionDialogName.value = row.node.name;
   partitionDialogSchema.value = row.node.schema;
-  partitionDialogParentSchema.value = row.parentSchema ?? "";
-  partitionDialogParentTable.value = row.parentName ?? "";
+  if (!isMysqlFamilyPartitionDialect.value) {
+    partitionDialogParentSchema.value = row.parentSchema ?? "";
+    partitionDialogParentTable.value = row.parentName ?? "";
+  }
 }
 
 /** Detaching the partition currently being edited: the parent is not the
@@ -2526,6 +2538,7 @@ const foreignKeyActionOptions = computed(() => (structureDialect.value === "sqls
 const triggerTimingOptions = computed(() => (databaseType.value === "sqlserver" ? ["AFTER", "INSTEAD OF"] : ["BEFORE", "AFTER"]));
 const triggerEventOptions = ["INSERT", "UPDATE", "DELETE"];
 const metadataSchema = computed(() => (props.exactIdentity ? (props.schema ?? "") : connectionObjectTreeQuerySchema(connection.value, props.database, props.schema)));
+const hasStructureDatabaseContext = computed(() => hasTableStructureDatabaseContext(databaseType.value, props.database, props.schema));
 const refreshVersion = computed(() => (props.connectionId && props.tableName ? queryStore.tableStructureRefreshVersion(props.connectionId, props.database, props.schema, props.tableName, props.exactIdentity === true, props.catalog) : 0));
 const isCreateMode = computed(() => !props.tableName);
 // Hidden for an existing table that is not partitioned: the tab could only ever
@@ -2559,10 +2572,12 @@ const canPasteColumns = computed(() => databaseType.value === "mysql" && canAddC
 const newTableName = ref("");
 const tableComment = ref("");
 const tableStatistics = shallowRef<ObjectStatistics>();
-const tableStatisticsRefreshVersion = ref(0);
 let requestedIndexRefreshToken: string | undefined;
 let appliedIndexRefreshToken: string | undefined;
+let tableStatisticsRequestId = 0;
+const tableStatisticsLoaded = ref(false);
 const tableStatisticsLoading = ref(false);
+const tableStatisticsError = ref("");
 const tableEstimatedRows = computed(() => {
   const value = tableStatistics.value?.estimated_rows;
   return value != null && value >= 0 ? formatObjectBrowserCount(value) : "";
@@ -3445,7 +3460,7 @@ async function hydrateRestoredDraftFromDatabase(force = false): Promise<boolean>
   }
   if (hydratingRestoredDraft.value && !force) return false;
   const request = ddlRequest();
-  if (!request.connectionId || !request.database || !request.tableName) return false;
+  if (!request.connectionId || !hasStructureDatabaseContext.value || !request.tableName) return false;
   const identity = draftTargetIdentity();
   const dbType = databaseType.value;
   const requestId = ++draftHydrationRequestId;
@@ -3641,7 +3656,7 @@ async function loadDynamicDataTypeOptions() {
   const requestId = ++dataTypeOptionsRequestId;
   const connectionId = props.connectionId;
   const database = props.database;
-  if (!connectionId || !database) {
+  if (!connectionId || !hasStructureDatabaseContext.value) {
     dynamicDataTypeOptions.value = [];
     return;
   }
@@ -4296,7 +4311,6 @@ function resetState() {
 
 async function reloadStructureFromDatabase() {
   if (isCreateMode.value) return;
-  tableStatisticsRefreshVersion.value++;
   requestedIndexRefreshToken = undefined;
   void loadCharsetMetadata(true);
   if (oracleIndexRefreshError.value) return retryOracleIndexRefresh();
@@ -4389,7 +4403,7 @@ async function loadVisibleTableComment(force = false, preserveDraft = false) {
   const tableName = props.tableName;
   const catalog = props.catalog;
   const exactIdentity = props.exactIdentity === true;
-  if (!structureCapabilities.value.comment || !connectionId || !database || !tableName) return;
+  if (!structureCapabilities.value.comment || !connectionId || !hasStructureDatabaseContext.value || !tableName) return;
   if (!force && loadedMetadataFacets.has("comment")) return;
   if (!force && tableCommentLoadPromise) return tableCommentLoadPromise;
 
@@ -4550,7 +4564,7 @@ async function loadStructure(
   const catalog = props.catalog;
   const schema = metadataSchema.value;
   const tableName = props.tableName;
-  if (!connectionId || !database || !tableName) return;
+  if (!connectionId || !hasStructureDatabaseContext.value || !tableName) return;
   const oracleIndexContext = !isCreateMode.value && (databaseType.value === "oracle" || databaseType.value === "oceanbase-oracle");
   const needsOracleIndexBaseline = oracleIndexContext && scope.indexes;
   const indexRefreshToken = scope.indexes ? pendingIndexRefreshToken() : undefined;
@@ -4739,7 +4753,6 @@ async function loadStructure(
             return position < 0 ? draft : edits.splice(position, 1)[0]!;
           });
           indexes.value = [...refreshed, ...edits];
-          tableStatisticsRefreshVersion.value++;
         } else if (options.preserveDraft && (props.exactIdentity || indexRefreshGuard?.target === loadTargetIdentity)) {
           indexes.value = mergeOracleIndexDraftsAfterRefresh(indexes.value, nextIndexes, indexRefreshGuard?.target === loadTargetIdentity ? indexRefreshGuard.completedCreates : []);
         } else if (nextIndexes.length || indexes.value.length) {
@@ -4883,7 +4896,7 @@ async function revalidateCachedStructureMetadata(loadRequestId: number, scope: {
   const catalog = props.catalog;
   const schema = metadataSchema.value;
   const tableName = props.tableName;
-  if (!connectionId || !database || !tableName) return;
+  if (!connectionId || !hasStructureDatabaseContext.value || !tableName) return;
   if (scope.columns && (databaseType.value === "oracle" || databaseType.value === "oceanbase-oracle")) invalidateOracleIndexReady();
   const revalidationId = ++structureMetadataRevalidationId;
   const exactIdentity = props.exactIdentity === true;
@@ -5294,7 +5307,7 @@ watch(
 );
 
 async function openCopyColumnsDialog() {
-  if (!canAddColumn.value || !props.connectionId || !props.database) return;
+  if (!canAddColumn.value || !props.connectionId || !hasStructureDatabaseContext.value) return;
   copyColumnsDialogOpen.value = true;
   await changeCopySourceScope("connection", props.connectionId, true);
 }
@@ -7936,7 +7949,7 @@ async function applyChanges() {
     errorMessage.value = indexWriteWarning;
     return false;
   }
-  if (!canApply.value || !props.connectionId || !props.database) return false;
+  if (!canApply.value || !props.connectionId || !hasStructureDatabaseContext.value) return false;
   if (oracleIndexRefreshGuard.value?.target === oracleIndexTargetIdentity(oracleConstraintTarget())) {
     errorMessage.value = "Index execution may have changed the database. Refresh index metadata before applying again.";
     return false;
@@ -8592,41 +8605,49 @@ const tableStatisticsScope = computed(() => {
   };
 });
 
-watch(
-  [tableStatisticsScope, refreshVersion, tableStatisticsRefreshVersion],
-  async ([scope], _previous, onCleanup) => {
-    tableStatistics.value = undefined;
-    tableStatisticsLoading.value = !!scope;
-    if (!scope) return;
-    let current = true;
-    onCleanup(() => {
-      current = false;
-    });
-    try {
-      const statistics = await api.listObjectStatistics(scope.connectionId, scope.database, scope.schema, scope.exactIdentity);
-      if (!current || tableStatisticsScope.value !== scope) return;
-      // Keep quoted names distinct and omit results when the scope is ambiguous.
-      const matches = statistics.filter((entry) => entry.name === scope.tableName && (!scope.schema || !entry.schema || entry.schema === scope.schema));
-      if (matches.length === 1) {
-        tableStatistics.value = matches[0];
-      } else if (matches.length === 0 && scope.allowFoldedOracleFallback) {
-        const foldedSchema = scope.schema ? scope.schema.trim().toUpperCase() : "";
-        const foldedTable = scope.tableName.toUpperCase();
-        const fallbackStatistics = foldedSchema !== scope.schema ? await api.listObjectStatistics(scope.connectionId, scope.database, scope.schema, false) : statistics;
-        if (!current || tableStatisticsScope.value !== scope) return;
-        const schemaMatches = fallbackStatistics.filter((entry) => !foldedSchema || !entry.schema || entry.schema === foldedSchema);
-        const exactNameMatches = schemaMatches.filter((entry) => entry.name === scope.tableName);
-        const foldedNameMatches = exactNameMatches.length ? exactNameMatches : foldedTable !== scope.tableName ? schemaMatches.filter((entry) => entry.name === foldedTable) : [];
-        if (foldedNameMatches.length === 1) tableStatistics.value = foldedNameMatches[0];
-      }
-    } catch {
-      // Statistics are optional. The table comment and structure remain available.
-    } finally {
-      if (current && tableStatisticsScope.value === scope) tableStatisticsLoading.value = false;
+watch(tableStatisticsScope, () => {
+  tableStatisticsRequestId += 1;
+  tableStatistics.value = undefined;
+  tableStatisticsLoaded.value = false;
+  tableStatisticsLoading.value = false;
+  tableStatisticsError.value = "";
+});
+
+async function loadTableStatistics() {
+  const scope = tableStatisticsScope.value;
+  if (!scope || tableStatisticsLoading.value) return;
+  const requestId = ++tableStatisticsRequestId;
+  tableStatisticsLoading.value = true;
+  tableStatisticsError.value = "";
+  try {
+    const statistics = await api.listObjectStatistics(scope.connectionId, scope.database, scope.schema, scope.exactIdentity);
+    if (requestId !== tableStatisticsRequestId || tableStatisticsScope.value !== scope) return;
+    // Keep quoted names distinct and omit results when the scope is ambiguous.
+    const matches = statistics.filter((entry) => entry.name === scope.tableName && (!scope.schema || !entry.schema || entry.schema === scope.schema));
+    if (matches.length === 1) {
+      tableStatistics.value = matches[0];
+    } else if (matches.length === 0 && scope.allowFoldedOracleFallback) {
+      const foldedSchema = scope.schema ? scope.schema.trim().toUpperCase() : "";
+      const foldedTable = scope.tableName.toUpperCase();
+      const fallbackStatistics = foldedSchema !== scope.schema ? await api.listObjectStatistics(scope.connectionId, scope.database, scope.schema, false) : statistics;
+      if (requestId !== tableStatisticsRequestId || tableStatisticsScope.value !== scope) return;
+      const schemaMatches = fallbackStatistics.filter((entry) => !foldedSchema || !entry.schema || entry.schema === foldedSchema);
+      const exactNameMatches = schemaMatches.filter((entry) => entry.name === scope.tableName);
+      const foldedNameMatches = exactNameMatches.length ? exactNameMatches : foldedTable !== scope.tableName ? schemaMatches.filter((entry) => entry.name === foldedTable) : [];
+      tableStatistics.value = foldedNameMatches.length === 1 ? foldedNameMatches[0] : undefined;
+    } else {
+      tableStatistics.value = undefined;
     }
-  },
-  { immediate: true },
-);
+    tableStatisticsLoaded.value = true;
+  } catch (error) {
+    if (requestId !== tableStatisticsRequestId || tableStatisticsScope.value !== scope) return;
+    tableStatistics.value = undefined;
+    tableStatisticsError.value = error instanceof Error ? error.message : String(error);
+    tableStatisticsLoaded.value = true;
+  } finally {
+    if (requestId === tableStatisticsRequestId && tableStatisticsScope.value === scope) tableStatisticsLoading.value = false;
+  }
+}
 
 watch([() => props.connectionId, () => props.database, () => props.schema, () => props.catalog, () => props.tableName, databaseType, activeTab], () => {
   pasteColumnsDialogOpen.value = false;
@@ -8958,14 +8979,24 @@ watch(
         </TooltipTrigger>
         <TooltipContent>{{ t("structureEditor.tableCommentUnsupported") }}</TooltipContent>
       </Tooltip>
-      <div v-if="tableStatisticsLoading || tableEstimatedRows || tableTotalSize" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[length:var(--structure-font-size)] text-muted-foreground" data-structure-table-statistics role="status">
-        <span v-if="tableStatisticsLoading" class="inline-flex items-center gap-1"><Loader2 :class="[structureIconClass, 'animate-spin']" aria-hidden="true" />{{ t("structureEditor.loadingTableStatistics") }}</span>
-        <span v-if="tableEstimatedRows"
-          >{{ t("grid.tableInfoEstimatedRows") }} <span class="font-medium tabular-nums text-foreground">{{ tableEstimatedRows }}</span></span
-        >
-        <span v-if="tableTotalSize"
-          >{{ t("grid.tableInfoTotalSize") }} <span class="font-medium tabular-nums text-foreground">{{ tableTotalSize }}</span></span
-        >
+      <div v-if="tableStatisticsScope" class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[length:var(--structure-font-size)] text-muted-foreground" data-structure-table-statistics role="status">
+        <span v-if="tableStatisticsLoading" class="inline-flex items-center gap-1" data-structure-table-statistics-loading><Loader2 :class="[structureIconClass, 'animate-spin']" aria-hidden="true" />{{ t("structureEditor.loadingTableStatistics") }}</span>
+        <Button v-else-if="!tableStatisticsLoaded" type="button" variant="ghost" :class="[structureToolbarButtonClass, 'text-muted-foreground hover:text-foreground']" :title="t('structureEditor.loadTableStatistics')" data-load-table-statistics @click="loadTableStatistics">
+          <BarChart3 :class="[structureIconClass, 'mr-1']" aria-hidden="true" />
+          {{ t("structureEditor.loadTableStatistics") }}
+        </Button>
+        <template v-else>
+          <span v-if="tableEstimatedRows"
+            >{{ t("grid.tableInfoEstimatedRows") }} <span class="font-medium tabular-nums text-foreground">{{ tableEstimatedRows }}</span></span
+          >
+          <span v-if="tableTotalSize"
+            >{{ t("grid.tableInfoTotalSize") }} <span class="font-medium tabular-nums text-foreground">{{ tableTotalSize }}</span></span
+          >
+          <span v-if="!tableEstimatedRows && !tableTotalSize" :title="tableStatisticsError || undefined" data-table-statistics-unavailable>{{ t("structureEditor.tableStatisticsUnavailable") }}</span>
+          <Button type="button" variant="ghost" :class="structureIconButtonClass" :title="t('structureEditor.refreshTableStatistics')" :aria-label="t('structureEditor.refreshTableStatistics')" data-refresh-table-statistics @click="loadTableStatistics">
+            <RefreshCw :class="structureIconClass" aria-hidden="true" />
+          </Button>
+        </template>
       </div>
     </div>
 

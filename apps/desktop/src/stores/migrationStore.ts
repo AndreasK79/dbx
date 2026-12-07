@@ -214,6 +214,7 @@ export function useMigrationStore(backend: MigrationApi = api, options: Migratio
       backupPath: s?.backupPath,
       errorCode: state.errorCode,
       errorDetail: s?.errorDetail,
+      failedStage: s?.failedStage,
     };
   }
   function enter() {
