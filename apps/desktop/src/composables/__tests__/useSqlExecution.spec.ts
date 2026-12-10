@@ -606,6 +606,24 @@ describe("useSqlExecution", () => {
     expect(executeCurrentSql).toHaveBeenCalledWith(selectedSql, { tabId: "tab-1", sourceOffset: selectionFrom });
   });
 
+  it.each([false, true])("submits disjoint selections as one script without contiguous source offsets (variable substitution: %s)", async (substitutionEnabled) => {
+    const prefix = "@set target_id = 42;\n";
+    const first = "SELECT ${target_id};";
+    const last = "SELECT ${target_id} + 1;";
+    const fullSql = `${prefix}${first}\n@set target_id = 99;\n${last}`;
+    const selectedSql = `${first}\n${last}`;
+    useSettingsStore().editorSettings.sqlVariableSubstitutionEnabled = substitutionEnabled;
+    const activeTab = ref<QueryTab | undefined>({ ...queryTab("app"), sql: fullSql });
+    const config = connection("postgres");
+    const executeCurrentSql = vi.spyOn(useQueryStore(), "executeCurrentSql").mockResolvedValue(undefined);
+    vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
+    const execution = useSqlExecution({ activeTab: computed(() => activeTab.value), activeConnection: computed(() => config), executableSql: computed(() => fullSql), activeOutputView: ref("result") });
+
+    await execution.tryExecute({ fullSql, selectedSql, cursorPos: prefix.length, selectionFrom: prefix.length, selectionTo: fullSql.length, disjointSelection: true });
+
+    expect(executeCurrentSql).toHaveBeenCalledExactlyOnceWith(substitutionEnabled ? "SELECT 42;\nSELECT 42 + 1;" : selectedSql, { tabId: "tab-1" });
+  });
+
   it("keeps a toolbar snapshot bound to its owning tab when focus changes", async () => {
     const fullSql = "SELECT active_value;\nSELECT selected_value;";
     const selectedSql = "SELECT selected_value;";
@@ -901,8 +919,7 @@ describe("useSqlExecution", () => {
   });
 
   it("keeps the view and stays quiet when the run was cancelled, even on failure", async () => {
-    const { dismissToast, message: toastMessage, visible: toastVisible } = await import("@/composables/useToast").then((m) => m.useToast());
-    dismissToast();
+    toast.mockClear();
     const sql = "SELECT 1;\nSELECT pg_sleep(60);";
     const activeTab = ref<QueryTab | undefined>({ ...queryTab("app"), sql });
     const activeConnection = ref<ConnectionConfig | undefined>(connection("mysql"));
@@ -925,55 +942,42 @@ describe("useSqlExecution", () => {
     await execution.tryExecute();
 
     expect(activeOutputView.value).toBe("result");
-    expect(toastVisible.value).toBe(false);
-    expect(toastMessage.value).toBe("");
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it("toasts a background tab's failure with an open-tab action", async () => {
-    const { useToast } = await import("@/composables/useToast");
-    useToast().dismissToast();
-    // This spec runs outside jsdom; the toast's auto-hide timer needs a window.
-    vi.stubGlobal("window", { setTimeout: () => 0 });
-    try {
-      const sql = "SELECT broken";
-      const executionTab = { ...queryTab("app"), sql };
-      const activeTab = ref<QueryTab | undefined>(executionTab);
-      const activeConnection = ref<ConnectionConfig | undefined>(connection("mysql"));
-      const activeOutputView = ref<"result" | "summary" | "explain" | "chart" | "messages">("result");
-      const queryStore = useQueryStore();
-      let finishExecution!: () => void;
-      const executionFinished = new Promise<void>((resolve) => {
-        finishExecution = resolve;
-      });
-      const executeCurrentSql = vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async () => {
-        await executionFinished;
-        executionTab.results = [{ columns: ["Error"], rows: [["ERROR: boom"]], affected_rows: 0, execution_time_ms: 1, execution_error: true }];
-        executionTab.result = executionTab.results[0];
-      });
-      vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
+    toast.mockClear();
+    const sql = "SELECT broken";
+    const executionTab = { ...queryTab("app"), sql };
+    const activeTab = ref<QueryTab | undefined>(executionTab);
+    const activeConnection = ref<ConnectionConfig | undefined>(connection("mysql"));
+    const activeOutputView = ref<"result" | "summary" | "explain" | "chart" | "messages">("result");
+    const queryStore = useQueryStore();
+    let finishExecution!: () => void;
+    const executionFinished = new Promise<void>((resolve) => {
+      finishExecution = resolve;
+    });
+    const executeCurrentSql = vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async () => {
+      await executionFinished;
+      executionTab.results = [{ columns: ["Error"], rows: [["ERROR: boom"]], affected_rows: 0, execution_time_ms: 1, execution_error: true }];
+      executionTab.result = executionTab.results[0];
+    });
+    vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
 
-      const execution = useSqlExecution({
-        activeTab: computed(() => activeTab.value),
-        activeConnection: computed(() => activeConnection.value),
-        executableSql: computed(() => sql),
-        activeOutputView,
-      });
+    const execution = useSqlExecution({
+      activeTab: computed(() => activeTab.value),
+      activeConnection: computed(() => activeConnection.value),
+      executableSql: computed(() => sql),
+      activeOutputView,
+    });
 
-      const pending = execution.tryExecute();
-      await vi.waitFor(() => expect(executeCurrentSql).toHaveBeenCalledOnce());
-      activeTab.value = { ...queryTab("app"), id: "tab-2" };
-      finishExecution();
-      await pending;
+    const pending = execution.tryExecute();
+    await vi.waitFor(() => expect(executeCurrentSql).toHaveBeenCalledOnce());
+    activeTab.value = { ...queryTab("app"), id: "tab-2" };
+    finishExecution();
+    await pending;
 
-      const toast = useToast();
-      expect(toast.visible.value).toBe(true);
-      expect(toast.message.value).toContain("tabs.backgroundRunError");
-      expect(toast.action.value?.label).toBe("tabs.backgroundRunErrorOpen");
-      expect(typeof toast.action.value?.onClick).toBe("function");
-      toast.dismissToast();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(toast).toHaveBeenCalledExactlyOnceWith("tabs.backgroundRunError", 8000, expect.objectContaining({ label: "tabs.backgroundRunErrorOpen", onClick: expect.any(Function) }));
   });
 
   it("shows SQL Server PRINT messages instead of leaving them behind the execution summary", async () => {
@@ -2469,6 +2473,35 @@ SELECT @value AS Message;`;
     await execution.onDangerConfirm();
 
     expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1", openInNewResultTab: true });
+  });
+
+  it("keeps the script timeout override through danger confirmation", async () => {
+    const activeTab = ref<QueryTab | undefined>(queryTab("app"));
+    const activeConnection = ref<ConnectionConfig | undefined>(connection("mysql"));
+    const activeOutputView = ref<"result" | "summary" | "explain" | "chart">("result");
+    const queryStore = useQueryStore();
+    const sql = "DELETE FROM users WHERE id = 1";
+    activeTab.value!.sql = sql;
+    const executeCurrentSql = vi.spyOn(queryStore, "executeCurrentSql").mockResolvedValue(undefined);
+    vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
+
+    const execution = useSqlExecution({
+      activeTab: computed(() => activeTab.value),
+      activeConnection: computed(() => activeConnection.value),
+      executableSql: computed(() => sql),
+      activeOutputView,
+    });
+
+    await execution.tryExecute(sql, { tabId: "tab-1", timeoutSecsOverride: 0 });
+    expect(execution.showDangerDialog.value).toBe(true);
+    expect(executeCurrentSql).not.toHaveBeenCalled();
+
+    await execution.onDangerConfirm();
+
+    // A migration script hits the danger dialog almost every time; the deadline
+    // opt-out has to survive that confirmation, otherwise the run silently
+    // falls back to the connection timeout.
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1", timeoutSecsOverride: 0 }));
   });
 
   it("settles a failed execution after accepting a dangerous-SQL dialog", async () => {

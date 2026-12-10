@@ -12,7 +12,7 @@ import { pluginSourceChange, type MarketplacePluginListing } from "@/lib/plugins
 import { mcpUpdateAvailability } from "@/lib/mcp/mcpUpdateStatus";
 import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
 import { isUpdatePreviewMockEnabled } from "@/lib/updates/updatePreviewMock";
-import { canDownloadAndInstallUpdate, isNewerRemoteVersion, resolveReleaseTagUrl } from "@/composables/useAppUpdater";
+import { canDownloadAndInstallUpdate, deriveAppUpdateStatus, isNewerRemoteVersion, resolveReleaseTagUrl } from "@/composables/useAppUpdater";
 import type { ComponentUpdateCategory } from "@/composables/useComponentUpdates";
 import { currentLocale } from "@/i18n";
 import { changelogLangFromLocale, createLatestRequestGuard, fetchChangelogIndex, type ChangelogReleaseSummary } from "@/lib/app/changelog";
@@ -96,6 +96,16 @@ const renderedNotes = ref("");
 
 // Native download and install actions stay available without a remote offer (#13562).
 const hasAppUpdate = computed(() => props.isDownloadingUpdate || props.updateDownloaded || props.updateReady || props.updateInfo?.update_available === true);
+/** Only a finished comparison may claim "up to date"; a failed or missing result must not (#16630). */
+const dialogAppUpdateStatus = computed(() =>
+  deriveAppUpdateStatus({
+    updateAvailable: props.updateInfo?.update_available === true,
+    latestVersion: props.updateInfo?.latest_version,
+    ignoredVersion: props.ignoredReleaseVersion,
+    checkFailed: props.updateCheckFailed,
+    hasCheckResult: props.updateInfo !== null,
+  }),
+);
 const mcpAvailable = computed(() => (props.mcpUpdate ? mcpUpdateAvailability(props.mcpUpdate) === true : false));
 
 /** 历史版本每页条数（与更新日志一致，避免一次性铺开所有版本） */
@@ -478,6 +488,15 @@ watch(
                     })
                   }}
                 </p>
+                <p v-else-if="!checkingUpdates && !isDownloadingUpdate && !updateDownloaded && !updateReady && (ignoredReleaseVersion || dialogAppUpdateStatus === 'upToDate')" class="text-muted-foreground">
+                  <template v-if="ignoredReleaseVersion">
+                    {{ t("updates.versionIgnored", { version: ignoredReleaseVersion }) }}
+                    <button type="button" data-update-restore-ignored class="text-primary underline underline-offset-2 hover:text-primary/80" :disabled="isIgnoringUpdate" @click="emit('restore-ignored-version')">
+                      {{ t("updates.restoreIgnoredVersion") }}
+                    </button>
+                  </template>
+                  <template v-else>{{ updateCheckMessage || t("updates.upToDate", { version: displayAppVersion(updateInfo?.current_version || "") }) }}</template>
+                </p>
                 <div
                   v-if="updateInfo?.update_available && updateInfo.release_notes"
                   class="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs [&_h1]:mb-1 [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_li]:my-0.5 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[11px] [&_a]:text-primary [&_a]:underline"
@@ -500,45 +519,12 @@ watch(
                   <span>{{ t("updates.activeTasksBlockUpdate", { count: activeTaskCount }) }}</span>
                 </div>
               </div>
-              <p v-if="stableDowngradeBlocked" class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                {{ t("updates.stableDowngradeBlocked") }}
-              </p>
-              <p v-if="updateInfo?.update_available">
-                {{
-                  t("updates.availableMessage", {
-                    current: displayAppVersion(updateInfo.current_version),
-                    latest: updateInfo.latest_version,
-                  })
-                }}
-              </p>
-              <p v-else-if="!checkingUpdates && !isDownloadingUpdate && !updateDownloaded && !updateReady" class="text-muted-foreground">
-                <template v-if="ignoredReleaseVersion">
-                  {{ t("updates.versionIgnored", { version: ignoredReleaseVersion }) }}
-                  <button type="button" data-update-restore-ignored class="text-primary underline underline-offset-2 hover:text-primary/80" :disabled="isIgnoringUpdate" @click="emit('restore-ignored-version')">
-                    {{ t("updates.restoreIgnoredVersion") }}
-                  </button>
-                </template>
-                <template v-else>{{ updateCheckMessage || t("updates.upToDate", { version: displayAppVersion(updateInfo?.current_version || "") }) }}</template>
-              </p>
-              <div
-                v-if="updateInfo?.update_available && updateInfo.release_notes"
-                class="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs [&_h1]:mb-1 [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_li]:my-0.5 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[11px] [&_a]:text-primary [&_a]:underline"
-                v-html="renderedNotes"
-                @click="handleReleaseNotesClick"
-              />
-              <p v-if="!isDesktop && updateInfo?.update_available" class="text-xs text-muted-foreground">
-                {{ t("updates.dockerUsersRun") }}
-                <code class="rounded bg-muted px-1 py-0.5 text-[11px]">docker compose pull && docker compose up -d</code>
-                {{ t("updates.toUpdate") }}
-              </p>
-              <p v-if="isDesktop && updateInfo?.update_available && updateInfo.portable_mode && !updateInfo.manual_update_only" class="text-xs text-muted-foreground">
-                {{ t("updates.portableAutomaticUpdate") }}
-              </p>
-              <p v-if="isDesktop && updateInfo?.update_available && updateInfo.manual_update_only" class="text-xs text-muted-foreground">
-                {{ t("updates.windows7ManualUpdate") }}
+              <p v-if="checkingUpdates" class="mt-3 flex items-center gap-2 text-muted-foreground">
+                <Loader2 class="h-4 w-4 animate-spin" />
+                {{ t("updates.checking") }}
               </p>
               <p v-if="updateDownloaded && !isInstallingUpdate" class="mt-3">{{ t("updates.downloadedReady", { version: updateDownloadedVersion || updateInfo?.latest_version }) }}</p>
-              <p v-if="updateCheckFailed && updateInfo?.update_available" role="alert" class="mt-3 text-destructive">{{ updateCheckMessage }}</p>
+              <p v-if="updateCheckFailed" role="alert" class="mt-3 text-destructive">{{ updateCheckMessage }}</p>
 
               <div v-if="olderReleases.length || historyError" data-update-history class="mt-4 border-t pt-3">
                 <button type="button" class="flex w-full items-center justify-between gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground" @click="toggleOlderReleases">

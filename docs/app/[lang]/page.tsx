@@ -452,6 +452,7 @@ export default async function LandingPage({ params }: { params: Promise<{ lang: 
   const testimonialItems = localizedTestimonials[l];
   const softwareStructuredData = buildSoftwareApplicationStructuredData(l, initialDownloadVersion);
   const sponsorItems = [
+    { name: "APINebula", href: "https://apinebula.ai/ref/8b5a4897ead99fda", logo: "/sponsors/apinebula-tight.png" },
     { name: "JumpServer", href: "https://www.jumpserver.org/", logo: "/sponsors/jumpserver-tight.png" },
     { name: "RainYun", href: "https://www.rainyun.com/MTE5Mjc4Ng==_", logo: "/sponsors/rainyun-tight.png" },
     { name: "HuaLongAI", href: "https://dbx.hualong.online/", logo: "/sponsors/hualong-tight.png" },
@@ -595,7 +596,14 @@ export default async function LandingPage({ params }: { params: Promise<{ lang: 
         <p className="m-0 text-center text-[15px] font-[720] uppercase tracking-[0.18em] text-landing-blue">{t.sponsorsLabel}</p>
         <div className="mt-4 flex flex-wrap justify-center gap-3">
           {sponsorItems.map((sponsor) => (
-            <Link key={sponsor.name} href={sponsor.href} target="_blank" rel="noopener noreferrer" title={sponsor.name} className="flex h-[68px] w-[168px] items-center justify-center rounded-[10px] border border-landing-line bg-white px-5 transition-colors hover:border-landing-blue max-[560px]:w-[calc(50%-6px)]">
+            <Link
+              key={sponsor.name}
+              href={sponsor.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={sponsor.name}
+              className="flex h-[68px] w-[168px] items-center justify-center rounded-[10px] border border-landing-line bg-white px-5 transition-colors hover:border-landing-blue max-[560px]:w-[calc(50%-6px)]"
+            >
               <img src={sponsor.logo} alt={sponsor.name} loading="lazy" decoding="async" className="max-h-9 w-full object-contain" />
             </Link>
           ))}
@@ -603,7 +611,14 @@ export default async function LandingPage({ params }: { params: Promise<{ lang: 
         <p className="m-0 mt-6 text-center text-[13px] font-[720] uppercase tracking-[0.18em] text-landing-muted">{t.partnersLabel}</p>
         <div className="mt-3 flex flex-wrap justify-center gap-3">
           {partnerItems.map((sponsor) => (
-            <Link key={sponsor.name} href={sponsor.href} target="_blank" rel="noopener noreferrer" title={sponsor.name} className="flex h-[68px] w-[168px] items-center justify-center rounded-[10px] border border-landing-line bg-white px-5 transition-colors hover:border-landing-blue max-[560px]:w-[calc(50%-6px)]">
+            <Link
+              key={sponsor.name}
+              href={sponsor.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={sponsor.name}
+              className="flex h-[68px] w-[168px] items-center justify-center rounded-[10px] border border-landing-line bg-white px-5 transition-colors hover:border-landing-blue max-[560px]:w-[calc(50%-6px)]"
+            >
               <img src={sponsor.logo} alt={sponsor.name} loading="lazy" decoding="async" className="max-h-9 w-full object-contain" />
             </Link>
           ))}
