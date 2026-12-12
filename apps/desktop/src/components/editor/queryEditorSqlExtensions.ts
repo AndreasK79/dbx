@@ -14,6 +14,7 @@ import { compareSqlCompletions } from "@/lib/editor/sqlCompletionPresentation";
 import { createSnippetMenuState } from "@/lib/editor/queryEditorSnippetMenu";
 import { currentStatementFrameLayer } from "@/lib/editor/codemirrorCurrentStatementFrameLayer";
 import { createSqlAliasHighlights } from "@/lib/editor/codemirrorSqlAliasHighlights";
+import { createSqlFunctionHighlight } from "@/lib/editor/codemirrorSqlFunctionHighlight";
 import { elasticsearchLanguage } from "@/lib/elasticsearch/elasticsearchLanguage";
 import { createDbxCodeMirrorSqlDialect, sqlRegionDialectSpec, supportsQueryEditorSqlLanguage } from "@/lib/editor/codemirrorSqlDialect";
 import { createLargeDocumentSqlLanguage } from "@/lib/editor/codemirrorLargeDocumentSqlLanguage";
@@ -500,6 +501,7 @@ export function configureQueryEditorSqlExtensions(options: QueryEditorSqlExtensi
   };
 
   const shellLineCommentHighlightPlugin = createShellLineCommentHighlight({ ViewPlugin, Decoration, highlightingFor, syntaxTree });
+  const sqlFunctionHighlightPlugin = createSqlFunctionHighlight({ ViewPlugin, Decoration, syntaxTree });
 
   codeMirrorRuntime.parseSqlWindowTree = createSqlWindowTreeParser(langSql, {
     key: () => `${options.sqlSyntaxDialect?.() ?? props.syntaxDialect ?? props.dialect}|${props.databaseType}|${sqlDriverProfile.value}`,
@@ -729,6 +731,7 @@ export function configureQueryEditorSqlExtensions(options: QueryEditorSqlExtensi
         { decorations: (value) => value.decorations },
       ),
       sqlSemanticHighlightTheme(EditorView),
+      sqlFunctionHighlightPlugin,
       shellLineCommentTheme(EditorView),
     ];
   };

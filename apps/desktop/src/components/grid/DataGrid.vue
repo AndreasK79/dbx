@@ -167,7 +167,7 @@ import {
   postgresTupleLocatorUnsupportedEngine,
 } from "@/lib/table/tableEditing";
 import { rowIdLocatorTableKey, rowIdLocatorUnsupported } from "@/lib/table/tableRowIdSupport";
-import { buildDataGridConditionalUpdateSql, buildDataGridContextFilterCondition, buildDataGridCountSql, buildHiveTablePropertiesSql, type DataGridContextFilterMode } from "@/lib/dataGrid/dataGridSql";
+import { buildDataGridConditionalUpdateSql, buildDataGridContextFilterCondition, buildDataGridCountSql, buildHiveTablePropertiesSql, type DataGridColumnInfo, type DataGridContextFilterMode } from "@/lib/dataGrid/dataGridSql";
 import { sumGridCountValues } from "@/lib/dataGrid/dataGridCountValue";
 import {
   buildVisibleTransposeRows,
@@ -378,6 +378,7 @@ import {
   type DataGridColumnSortState,
 } from "@/lib/dataGrid/dataGridContextMenu";
 import { clearAllColumnHighlights, clearColumnHighlight, computeColumnHighlightMatchKeys, hasColumnHighlight, isColumnDuplicateHighlightActive, isColumnNullHighlightActive, setColumnDuplicateHighlight, setColumnNullHighlight, type ColumnHighlightRule } from "@/lib/dataGrid/dataGridColumnHighlight";
+import { domCellShowsColumnColor, isDataGridNotNullColumn, resolveDataGridColumnColorFills } from "@/lib/dataGrid/dataGridColumnColor";
 import {
   buildColumnForeignKeyMap,
   combineForeignKeyConditions,
@@ -1221,7 +1222,7 @@ type ContextFilterTarget = {
   rowIndex: number;
   col: number;
   columnName: string;
-  columnInfo?: ColumnInfo;
+  columnInfo?: DataGridColumnInfo;
   sourceResult: QueryResult;
   sourceIndex?: number;
   sourceValue: CellValue;
@@ -1262,7 +1263,7 @@ function onGridContextMenuOpen() {
           rowIndex: cell.rowIndex,
           col: cell.col,
           columnName,
-          columnInfo: props.tableMeta?.columns.find((column) => column.name === columnName),
+          columnInfo: filterColumnInfoForGridColumn(cell.col, columnName),
           sourceResult: props.result,
           sourceIndex: sourceItem.sourceIndex,
           sourceValue: sourceItem.data[cell.col] ?? null,
@@ -4659,8 +4660,9 @@ function effectiveOrderBy(): string | undefined {
   if (!dataGridOrderByVisible.value) {
     return columnOrderBy;
   }
-  const manualOrderBy = orderByInput.value.trim() || columnOrderBy;
-  return combineDataGridOrderByInputs(manualOrderBy, appliedStructuredOrderByInput.value);
+  // 列头排序会被导入结构化排序（orderByInput 随之清空），此时列头状态只是显式
+  // 排序的镜像。把它当兜底而不是第三个来源，否则同一列会拼接两次（#16782/#16758）。
+  return combineDataGridOrderByInputs(orderByInput.value, appliedStructuredOrderByInput.value) ?? columnOrderBy;
 }
 
 function executeServerPageJump(targetPage: number, updateCurrentPage = false) {
@@ -5848,6 +5850,15 @@ function resultColumnInfoForGridColumn(columnIndex: number): Pick<ColumnInfo, "d
   return dataType ? { data_type: dataType } : undefined;
 }
 
+function filterColumnInfoForGridColumn(columnIndex: number, columnName: string): DataGridColumnInfo | undefined {
+  const tableColumn = props.tableMeta?.columns.find((column) => column.name === columnName) ?? tableColumnForGridColumn(columnIndex);
+  const resultType = props.result.column_types?.[columnIndex]?.trim();
+  if (tableColumn) {
+    return tableColumn.data_type.trim() || !resultType ? tableColumn : { ...tableColumn, data_type: resultType };
+  }
+  return resultType ? { name: columnName, data_type: resultType, is_nullable: true } : undefined;
+}
+
 function temporalEditorConfigForColumn(columnIndex: number): TemporalCellEditorConfig | undefined {
   if (resolvedDatabaseType.value === "iotdb") {
     const resultType = props.result.column_types?.[columnIndex];
@@ -6949,6 +6960,47 @@ const columnHighlightMatches = computed(() => {
 
 const duplicateHighlightKeys = computed(() => columnHighlightMatches.value.duplicateKeys);
 const nullHighlightKeys = computed(() => columnHighlightMatches.value.nullKeys);
+
+// Structural column colors (Settings → Grid): primary-key and NOT NULL columns.
+// Resolved once per theme into a fill map shared by the canvas renderer, the DOM
+// cells and the DOM header.
+const columnColorFills = computed(() =>
+  resolveDataGridColumnColorFills({
+    columnCount: props.result.columns.length,
+    rules: {
+      primaryKeyEnabled: settingsStore.editorSettings.dataGridPrimaryKeyColumnColorEnabled,
+      primaryKeyColor: settingsStore.editorSettings.dataGridPrimaryKeyColumnColor,
+      notNullEnabled: settingsStore.editorSettings.dataGridNotNullColumnColorEnabled,
+      notNullColor: settingsStore.editorSettings.dataGridNotNullColumnColor,
+    },
+    isPrimaryKeyColumn: (actualColIdx) => primaryKeyColumnNames.value.includes(props.result.columns[actualColIdx] ?? ""),
+    isNotNullColumn: (actualColIdx) => isDataGridNotNullColumn(tableColumnForGridColumn(actualColIdx)),
+    isDark: isDark.value,
+  }),
+);
+
+function columnColorFor(actualColIdx: number): string | undefined {
+  return columnColorFills.value.get(actualColIdx);
+}
+
+/** DOM render mode: CSS variable for the column color layer, or nothing when a cell state owns the background. */
+function domCellColumnColorStyle(item: RowItem, actualColIdx: number, visibleColIdx: number): Record<string, string> | undefined {
+  const fill = columnColorFills.value.get(actualColIdx);
+  if (!fill) return undefined;
+  const show = domCellShowsColumnColor({
+    selected: cellIsSelected(item.displayIndex, visibleColIdx),
+    rowSelected: rowCellsUseSelectionVisual(item.id),
+    dirty: !!item.isDirtyCol[actualColIdx],
+    deleted: !!item.isDeleted,
+    editing: editingCell.value?.rowId === item.id && editingCell.value?.col === actualColIdx,
+    crosshairColumn: !!crosshairTarget.value?.columnCrosshair && crosshairTarget.value.visibleColIdx === visibleColIdx,
+    searchMatch: cellIsSearchMatch(item.displayIndex, actualColIdx),
+    currentSearchMatch: cellIsCurrentMatch(item.displayIndex, actualColIdx),
+    duplicateHighlight: cellIsDuplicateHighlight(item.displayIndex, actualColIdx),
+    nullHighlight: cellIsNullHighlight(item.displayIndex, actualColIdx),
+  });
+  return show ? { "--data-grid-column-color": fill } : undefined;
+}
 
 function columnHasHighlight(colIdx: number): boolean {
   return hasColumnHighlight(columnHighlightRules.value, colIdx);
@@ -8626,7 +8678,7 @@ async function prefetchDetailSqlCondition() {
       databaseType: resolvedDatabaseType.value,
       identifierQuote: connectionStore.connectionIdentifierQuote?.(props.connectionId),
       columnName: detail.column,
-      columnInfo: props.tableMeta?.columns.find((column) => column.name === detail.column),
+      columnInfo: filterColumnInfoForGridColumn(detail.colIndex, detail.column),
       mode: "equals",
       value: detail.value,
     });
@@ -10268,6 +10320,7 @@ function drawCanvasGrid() {
     currentSearchMatch: currentSearchMatch.value,
     duplicateHighlightKeys: duplicateHighlightKeys.value,
     nullHighlightKeys: nullHighlightKeys.value,
+    columnColorFills: columnColorFills.value,
     formatCell: (_value, columnIndex, row) => formatGridItemCell(row, columnIndex, false),
     isNullValue: (value) => value === null || (usesMongoDocumentGridValues.value && value === MONGO_DOCUMENT_GRID_NULL),
     newRowCellPlaceholder,
@@ -10342,6 +10395,7 @@ watch(
     isSelectingAll,
     searchMatchSet,
     currentSearchMatch,
+    columnColorFills,
     isDark,
     canvasRenderStyleKey,
     canvasDevicePixelRatio,
@@ -10720,6 +10774,7 @@ const {
   sourceColumns: visibleSourceColumns,
   columnComments: visibleColumnComments,
   allColumnComments,
+  waitForColumnMetadata: () => queryStore.waitForQueryDisplayMetadata(props.result),
   displayValue: (value, index) => formatCell(value, index, undefined, false),
   captureColumnFormatterDisplay: () => {
     const formatters = resolvedColumnFormatters.value.map((formatter) => (formatter ? (JSON.parse(JSON.stringify(formatter)) as ColumnFormatterConfig) : undefined));
@@ -17986,6 +18041,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                     :formatter-label="columnHeaderLabels.formatterActive"
                     :highlight-active="columnHasHighlight(col.actualColIdx)"
                     :highlight-label="columnHeaderLabels.highlightActive"
+                    :column-color="columnColorFor(col.actualColIdx)"
                     :filter-active="columnHasStructuredFilter(col.name)"
                     :filter-label="columnHeaderLabels.filterActive"
                     @pointerdown="startColumnHeaderDrag(col.visibleColIdx, $event)"
@@ -18722,7 +18778,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                           v-for="col in renderedGridColumns"
                           :key="col.actualColIdx"
                           class="data-grid-cell group/cell shrink-0 px-3 py-1 border-r border-border whitespace-nowrap overflow-hidden text-ellipsis relative select-none inline-block items-center tabular-nums"
-                          :style="renderedColumnStyle(col.visibleColIdx)"
+                          :style="[renderedColumnStyle(col.visibleColIdx), domCellColumnColorStyle(item, col.actualColIdx, col.visibleColIdx)]"
                           :class="[
                             gridCellTextColorClass(item, col.actualColIdx, col.visibleColIdx),
                             selectionFrameEdgeClass(item.displayIndex, col.visibleColIdx),
@@ -19987,6 +20043,17 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
 
 .data-grid-cell {
   background-color: var(--data-grid-cell-bg);
+}
+
+/* Structural column colors (DOM mode): a layer above the row background, like the
+ * canvas renderer. The script drops the variable while selection, pending edits,
+ * search hits, highlights or the crosshair own the cell; hover still wins here. */
+.data-grid-cell[style*="--data-grid-column-color"] {
+  background-image: linear-gradient(var(--data-grid-column-color), var(--data-grid-column-color));
+}
+
+.data-grid-cell[style*="--data-grid-column-color"][class*="hover:bg-"]:hover {
+  background-image: none;
 }
 
 /* 冻结列：不透明背景遮挡滚动的非冻结列；状态 class 的 !important 会覆盖此项 */
