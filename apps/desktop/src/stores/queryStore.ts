@@ -141,7 +141,7 @@ import { beginDataGridNativeSelectionBlock, finishDataGridNativeSelectionBlock }
 import { appendIndexedResultCells, remapIndexedResultCells, appendLargeValueCells, canUseTableDataLargeValuePreview, remapLargeValueCells, supportsTableDataLargeValuePreview, tableDataLargeValuePreviewOptions, TABLE_DATA_RESULT_MAX_BYTES } from "@/lib/dataGrid/dataGridLargeValues";
 import { simpleDataGridOrderByReferencesMissingColumn, sortDataGridRowIndexes, type DataGridSortDirection } from "@/lib/dataGrid/dataGridSort";
 import { normalizeResultPageSize } from "@/lib/dataGrid/paginationPageSize";
-import { agentProtocolQueryResultMaxRows, effectiveQueryResultMaxRows, limitQueryPagination, queryResultLimitReached, resolveDiscreteQueryPaginationMaxRows } from "@/lib/dataGrid/queryResultRowLimit";
+import { agentProtocolQueryResultMaxRows, capSinglePagePaginationLimit, effectiveQueryResultMaxRows, limitQueryPagination, normalizeQueryResultMaxRows, queryResultLimitReached, resolveDiscreteQueryPaginationMaxRows, resolveQueryResultMaxRows } from "@/lib/dataGrid/queryResultRowLimit";
 import { elasticsearchRestRequestRanges, executableStatementRanges, splitSqlStatementRanges, sqlStatementParameterOptionsForCompatibility, stripMysqlClientDisplayCommand, type MysqlDelimiterCommand } from "@/lib/sql/sqlStatementRanges";
 import type { SqlParameterOptions } from "@/lib/sql/sqlParameters";
 import { replaceSqlServerLeadingUseQuery, sqlServerLeadingUseScript, switchesDatabaseWithUseStatement, useDatabaseFromStatement } from "@/lib/sql/sqlCompletionLookupTarget";
@@ -155,7 +155,7 @@ import { clearDataGridStructuredFilterStatesForTab, copyDataGridStructuredFilter
 import { clearDataGridSearchStatesForTab } from "@/lib/dataGrid/dataGridSearchStatePersistence";
 import { buildTabResultSnapshot, deleteTabResultSnapshot, pruneTabResultSnapshots, readTabResultSnapshot, tabResultCacheKey, writeTabResultSnapshot } from "@/lib/tabs/tabResultCache";
 import { estimateQueryResultsBytes, selectInactiveResultEvictions } from "@/lib/tabs/queryResultSize";
-import { queryResultBaseSql, queryResultExecutionSql, resultGridInstanceKey, syncTabTitleNumbers, TAB_TITLE_SUFFIX_MAX_LENGTH, tabDisplayTitle } from "@/lib/tabs/tabPresentation";
+import { queryResultBaseSql, queryResultExecutionSql, resultGroupGridInstanceKeys, syncTabTitleNumbers, TAB_TITLE_SUFFIX_MAX_LENGTH, tabDisplayTitle } from "@/lib/tabs/tabPresentation";
 import { isQueryExecutionErrorResult } from "@/lib/query/queryResultError";
 import { batchSqlRecoverySql, batchSqlRecoveryState, mergeBatchQueryResults, offsetBatchQueryResultIndexes, prepareBatchSqlRecovery, type BatchSqlRecoveryAction } from "@/lib/query/batchSqlRecovery";
 import { decodeQueryResultArchive, encodeQueryResultArchive, type DecodedQueryResultArchive } from "@/lib/query/queryResultArchive";
@@ -1148,6 +1148,7 @@ function expandStarProjectionColumnsForSource(analysis: EditableQueryInfo, sourc
         ...(column.sourceQualifier ? { sourceQualifier: column.sourceQualifier } : {}),
         sourceKey: source.key,
         resultName: tableColumn.name,
+        resultNameQuoted: true,
         expression: column.sourceQualifier ? `${column.sourceQualifier}.${tableColumn.name}` : tableColumn.name,
       }));
     }),
@@ -2296,6 +2297,7 @@ export const useQueryStore = defineStore("query", () => {
     tab.resultPageOffset = undefined;
     tab.resultExecutedPageLimit = undefined;
     tab.resultExecutedPageOffset = undefined;
+    tab.resultQueryResultMaxRowsOverride = undefined;
     tab.resultCountSql = undefined;
     tab.resultTotalRowCount = undefined;
     tab.resultTotalRowCountLoading = false;
@@ -2383,6 +2385,7 @@ export const useQueryStore = defineStore("query", () => {
     tab.resultPageOffset = run.resultPageOffset;
     tab.resultExecutedPageLimit = run.resultExecutedPageLimit;
     tab.resultExecutedPageOffset = run.resultExecutedPageOffset;
+    tab.resultQueryResultMaxRowsOverride = run.resultQueryResultMaxRowsOverride;
     tab.resultCountSql = run.resultCountSql;
     tab.resultTotalRowCount = run.resultTotalRowCount;
     tab.resultTotalRowCountLoading = run.resultTotalRowCountLoading;
@@ -2781,6 +2784,7 @@ export const useQueryStore = defineStore("query", () => {
       resultPageOffset: tab.resultPageOffset,
       resultExecutedPageLimit: tab.resultExecutedPageLimit,
       resultExecutedPageOffset: tab.resultExecutedPageOffset,
+      resultQueryResultMaxRowsOverride: tab.resultQueryResultMaxRowsOverride,
       resultCountSql: tab.resultCountSql,
       resultTotalRowCount: tab.resultTotalRowCount,
       resultTotalRowCountLoading: tab.resultTotalRowCountLoading,
@@ -2907,6 +2911,7 @@ export const useQueryStore = defineStore("query", () => {
       resultPageOffset: tab.resultPageOffset,
       resultExecutedPageLimit: tab.resultExecutedPageLimit,
       resultExecutedPageOffset: tab.resultExecutedPageOffset,
+      resultQueryResultMaxRowsOverride: tab.resultQueryResultMaxRowsOverride,
       resultCountSql: tab.resultCountSql,
       resultTotalRowCount: tab.resultTotalRowCount,
       resultTotalRowCountLoading: tab.resultTotalRowCountLoading,
@@ -4159,7 +4164,8 @@ export const useQueryStore = defineStore("query", () => {
     };
     const currentSeparateIndexes = () => {
       const databaseType = effectiveDatabaseTypeForConnection(connectionStore.getConfig(connectionId));
-      return (databaseType === "oracle" || databaseType === "oceanbase-oracle") && settingsStore.editorSettings.separateDdlIndexes;
+      // #16698: the surface that opened the tab seeds its own switches; the editor settings are the fallback.
+      return (databaseType === "oracle" || databaseType === "oceanbase-oracle") && (ddlViewer.preferences?.separateDdlIndexes ?? settingsStore.editorSettings.separateDdlIndexes);
     };
     let refresh = force ?? settingsStore.editorSettings.refreshDdlOnOpen;
     while (isCurrent()) {
@@ -4202,7 +4208,7 @@ export const useQueryStore = defineStore("query", () => {
           refresh = false;
           continue;
         }
-        const displayed = applyDdlTextPreferences(displaySource, databaseType, settingsStore.editorSettings);
+        const displayed = applyDdlTextPreferences(displaySource, databaseType, ddlViewer.preferences ?? settingsStore.editorSettings);
         ddlViewer.displaySource = displaySource;
         ddlViewer.separateIndexes = separateIndexes;
         updateSql(id, displayed);
@@ -7821,7 +7827,7 @@ export const useQueryStore = defineStore("query", () => {
     if (!executionTabId) return;
     const tab = tabs.value.find((item) => item.id === executionTabId);
     if (tab && (tab.isExecuting || pendingResultRunPreparations.has(tab))) return false;
-    const previousGridKey = tab ? resultGridInstanceKey(tab) : undefined;
+    const previousGridKeys = tab ? resultGroupGridInstanceKeys(tab) : [];
     if (tab?.mode === "query") {
       tab.resultSortColumn = undefined;
       tab.resultSortColumnIndex = undefined;
@@ -7836,9 +7842,11 @@ export const useQueryStore = defineStore("query", () => {
         current.resultGridRevision = uuid();
         if (current.activeResultRunId) syncActiveResultRunFromDisplayed(current);
         await nextTick();
-        if (previousGridKey && options?.openInNewResultTab !== true) {
-          clearDataGridPendingSnapshot(previousGridKey);
-          clearDataGridViewSnapshot(previousGridKey);
+        if (previousGridKeys.length > 0 && options?.openInNewResultTab !== true) {
+          for (const previousGridKey of previousGridKeys) {
+            clearDataGridPendingSnapshot(previousGridKey);
+            clearDataGridViewSnapshot(previousGridKey);
+          }
         }
       }
     }
@@ -8527,7 +8535,7 @@ export const useQueryStore = defineStore("query", () => {
   ): Promise<QueryMetadataPatch | undefined> {
     if (tab.mode !== "query" || !tab.connectionId || !tab.result || !tab.result.columns.length) return undefined;
     const conn = connection ?? useConnectionStore().getConfig(tab.connectionId);
-    const dbType = conn?.db_type || "";
+    const dbType = effectiveDatabaseTypeForConnection(conn) || conn?.db_type || "";
     const flattenedSql = flattenSimpleDerivedTablesForDisplay(sql);
     let analysis = analyzeSelectStructureForDisplay(flattenedSql);
     // Derived tables the plain parse cannot handle (e.g. UNION ALL branches
@@ -8590,7 +8598,7 @@ export const useQueryStore = defineStore("query", () => {
       if (displayStructure) return readOnlyPatch;
       // Flattened derived-table queries are display-only: comments resolve
       // through the base tables, but the editing surface must stay unchanged.
-      if (!allowMysqlEditing || flattenedSql !== sql || dbType !== "mysql" || (conn?.driver_profile || conn?.db_type) !== "mysql") return readOnlyPatch;
+      if (!allowMysqlEditing || flattenedSql !== sql || conn?.db_type !== "mysql" || (conn?.driver_profile || conn?.db_type) !== "mysql") return readOnlyPatch;
       // Mutation safety boundary: the FROM root must remain on the preserved
       // side of the join tree, and GROUP BY must resolve to exactly that table's
       // declared primary key. This makes every editable result row identify one
@@ -8714,7 +8722,7 @@ export const useQueryStore = defineStore("query", () => {
     }
 
     const conn = connection ?? useConnectionStore().getConfig(tab.connectionId);
-    const dbType = conn?.db_type || "";
+    const dbType = effectiveDatabaseTypeForConnection(conn) || conn?.db_type || "";
     const sources = editableQuerySources(analysis);
     try {
       const loadedSources = await loadEditableSourcesWithEarlyDisplay(tab, analysis, sources, conn, dbType, executionDatabase, traceId, elapsed, onDisplayReady);
@@ -9125,6 +9133,8 @@ export const useQueryStore = defineStore("query", () => {
         direction: "asc" | "desc";
       };
       pagination?: { limit: number; offset: number; sessionId?: string; clientSessionId?: string };
+      /** Explicit per-query row-cap override confirmed by the user ("For now"). */
+      queryResultMaxRowsOverride?: number;
       appendResult?: { maxRows: number };
       /** Logical-result publication origin for the view-snapshot cache. */
       publicationOrigin?: ResultPublicationOrigin;
@@ -9164,6 +9174,9 @@ export const useQueryStore = defineStore("query", () => {
     }
     if (tab.typeManagementDraft || isOracleFamilyTypeSource(effectiveDatabaseTypeForConnection(useConnectionStore().getConfig(tab.connectionId)), tab.objectSource?.objectType)) throw new Error(t("objects.typeManagementUseSave"));
     if (pendingResultRunPreparations.has(tab)) return false;
+
+    const previousMultiResults = tab.results;
+    const replacedMultiResultGridKeys = tab.mode === "query" && options?.refreshActiveResultRun === true && options?.replaceActiveResultInGroup !== true && (previousMultiResults?.length ?? 0) > 1 ? resultGroupGridInstanceKeys(tab) : [];
 
     const openInNewResultTab = tab.mode === "query" && options?.openInNewResultTab === true;
     // Auto-saved results need two independent decisions: keep the currently
@@ -9323,6 +9336,7 @@ export const useQueryStore = defineStore("query", () => {
     let pageSql: string | undefined;
     let requestedPageLimit: number | undefined;
     let pageLimit: number | undefined;
+    let appliedQueryResultMaxRowsOverride: number | undefined;
     let pageProbeLimit: number | undefined;
     let batchPagination: BatchQueryPaginationPlan | undefined;
     let pageOffset: number | undefined;
@@ -9595,7 +9609,7 @@ export const useQueryStore = defineStore("query", () => {
         queryExecutionLog("info", "mongo:start", { traceId, commandCount: mongoCommands.length, sqlLength: sql.length });
 
         const allResults: QueryResult[] = [];
-        const mongoResultMaxRows = effectiveQueryResultMaxRows(settingsStore.editorSettings.queryResultMaxRowsEnabled, settingsStore.editorSettings.queryResultMaxRows);
+        const mongoResultMaxRows = resolveQueryResultMaxRows(settingsStore.editorSettings.queryResultMaxRowsEnabled, settingsStore.editorSettings.queryResultMaxRows, options?.queryResultMaxRowsOverride);
         // Track the effective db as we walk the batch so later commands observe
         // earlier `use ...` statements in the same editor selection.
         let currentDatabase = executionTarget?.database ?? tab.database;
@@ -10046,6 +10060,8 @@ export const useQueryStore = defineStore("query", () => {
           current.resultPageOffset = shouldAppendResult ? (current.resultPageOffset ?? 0) : mongoFindPageState?.pageOffset;
           current.resultExecutedPageLimit = mongoFindPageState?.pageLimit;
           current.resultExecutedPageOffset = mongoFindPageState?.pageOffset;
+          const configuredMongoMaxRows = effectiveQueryResultMaxRows(settingsStore.editorSettings.queryResultMaxRowsEnabled, settingsStore.editorSettings.queryResultMaxRows);
+          current.resultQueryResultMaxRowsOverride = configuredMongoMaxRows !== undefined && mongoResultMaxRows !== undefined && mongoResultMaxRows > configuredMongoMaxRows ? mongoResultMaxRows : undefined;
           current.resultCountSql = undefined;
           current.resultSessionId = undefined;
           current.resultClientSessionId = undefined;
@@ -10120,7 +10136,12 @@ export const useQueryStore = defineStore("query", () => {
         return producedResult;
       }
 
-      const queryResultMaxRows = tab.mode === "query" ? (options?.appendResult ? options.appendResult.maxRows : effectiveQueryResultMaxRows(settingsStore.editorSettings.queryResultMaxRowsEnabled, settingsStore.editorSettings.queryResultMaxRows)) : undefined;
+      const configuredQueryResultMaxRows = tab.mode === "query" ? effectiveQueryResultMaxRows(settingsStore.editorSettings.queryResultMaxRowsEnabled, settingsStore.editorSettings.queryResultMaxRows) : undefined;
+      appliedQueryResultMaxRowsOverride =
+        tab.mode === "query" && !options?.appendResult && configuredQueryResultMaxRows !== undefined && typeof options?.queryResultMaxRowsOverride === "number" && Number.isFinite(options.queryResultMaxRowsOverride) && options.queryResultMaxRowsOverride > configuredQueryResultMaxRows
+          ? normalizeQueryResultMaxRows(options.queryResultMaxRowsOverride)
+          : undefined;
+      const queryResultMaxRows = tab.mode === "query" ? (options?.appendResult ? options.appendResult.maxRows : resolveQueryResultMaxRows(settingsStore.editorSettings.queryResultMaxRowsEnabled, settingsStore.editorSettings.queryResultMaxRows, appliedQueryResultMaxRowsOverride)) : undefined;
 
       if (tab.mode === "query") {
         const prepared = await prepareEditableQueryExecution(tab, sqlToExecute, conn, effectiveDbType, executionDatabase, traceId, elapsed);
@@ -10150,8 +10171,9 @@ export const useQueryStore = defineStore("query", () => {
         requestedPageLimit = requestedPagination.limit;
         // Discrete server-side SQL pages only return `limit` rows per request,
         // so do not clamp their offset against `queryResultMaxRows` before
-        // planning; append runs and Agent cursor sessions still apply the cap.
-        const pagination = options?.appendResult ? limitQueryPagination(requestedPagination, queryResultMaxRows) : requestedPagination;
+        // planning; still cap single-page limits, append runs, and Agent cursor
+        // sessions against the active cap unless explicitly overridden.
+        const pagination = options?.appendResult ? limitQueryPagination(requestedPagination, queryResultMaxRows) : capSinglePagePaginationLimit(requestedPagination, queryResultMaxRows);
         const sqlBeforePagination = sqlToExecute;
         const sqlServerUseScript = effectiveDbType === "sqlserver" && sqlToExecute === queryBaseSql ? sqlServerLeadingUseScript(sqlToExecute) : undefined;
         const plan = await api.prepareQueryPaginationExecutionPlan({
@@ -10892,6 +10914,7 @@ export const useQueryStore = defineStore("query", () => {
         // grid has to describe the segment that actually ran.
         current.resultExecutedPageLimit = pageLimit;
         current.resultExecutedPageOffset = pageOffset;
+        current.resultQueryResultMaxRowsOverride = shouldAppendResult ? current.resultQueryResultMaxRowsOverride : appliedQueryResultMaxRowsOverride;
         current.resultCountSql = countSql;
         current.resultSessionId = current.result?.session_id ?? undefined;
         current.resultClientSessionId = current.resultSessionId ? executionClientSessionId : undefined;
@@ -11141,6 +11164,7 @@ export const useQueryStore = defineStore("query", () => {
         current.resultPageOffset = pageOffset;
         current.resultExecutedPageLimit = pageLimit;
         current.resultExecutedPageOffset = pageOffset;
+        current.resultQueryResultMaxRowsOverride = appliedQueryResultMaxRowsOverride;
         current.resultCountSql = countSql;
         current.resultSessionId = undefined;
         current.resultClientSessionId = undefined;
@@ -11195,6 +11219,9 @@ export const useQueryStore = defineStore("query", () => {
           restorePendingResultRun(current, executionId);
         } else {
           pendingResultRunRestores.delete(executionId);
+        }
+        if (producedResult && replacedMultiResultGridKeys.length > 0 && current.results !== previousMultiResults) {
+          for (const key of replacedMultiResultGridKeys) clearDataGridPendingSnapshot(key);
         }
         pendingQueryLocatorRetries.delete(executionId);
         current.isExecuting = false;
@@ -12073,6 +12100,7 @@ export const useQueryStore = defineStore("query", () => {
     tab.resultPageOffset = snapshot.resultPageOffset;
     tab.resultExecutedPageLimit = snapshot.resultExecutedPageLimit;
     tab.resultExecutedPageOffset = snapshot.resultExecutedPageOffset;
+    tab.resultQueryResultMaxRowsOverride = undefined;
     tab.resultCountSql = snapshot.resultCountSql;
     tab.resultTotalRowCount = snapshot.resultTotalRowCount;
     tab.resultTotalRowCountLoading = false;

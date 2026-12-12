@@ -208,7 +208,7 @@ queryEditorCutLine.ts (new), QueryEditor.vue; tests: __tests__/editor/queryEdito
 56. ODBC connections (Sybase ASE & friends) as a native connection type
 
 
-57. Windows-1252 as an import encoding (CSV/delimited, MongoDB, SQL files)
+57. Windows-1252 as an import encoding (CSV/delimited, MongoDB, SQL files) — UPSTREAMED (merged upstream as a98b51d7b; upstream keeps it opt-in — dropdown selection only, no auto-detect fallback)
 
 
 58. ODBC listings survive an unmatched owner filter; SQL Anywhere events open editable; `proc` probe alias keyword fix
