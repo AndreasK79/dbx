@@ -9,7 +9,7 @@ import { resolveTableDefaultSort, applyTableDefaultSortResult } from "@/lib/tabl
 import { tableDataLargeValuePreviewOptions } from "@/lib/dataGrid/dataGridLargeValues";
 import { foreignKeyDrillTableTargetFromTab, pushForeignKeyDrillBack } from "@/lib/dataGrid/foreignKeyDrillBack";
 import { editableRowIdentifierColumns, isViewTableType, physicalTablePrimaryKeys, postgresTupleLocatorUnsupportedEngine, shouldIncludeSyntheticRowId } from "@/lib/table/tableEditing";
-import { markRowIdLocatorUnsupported, rowIdLocatorTableKey, rowIdLocatorUnsupported, shouldKeepRowIdLocatorDisabled, shouldRetryWithoutRowIdLocator } from "@/lib/table/tableRowIdSupport";
+import { markRowIdLocatorUnsupportedForError, queryResultErrorText, rowIdLocatorTableKey, rowIdLocatorUnsupported, shouldKeepRowIdLocatorDisabled, shouldRetryWithoutRowIdLocator } from "@/lib/table/tableRowIdSupport";
 import { tableOpenPageLimit } from "@/lib/table/tableOpenPageLimit";
 import { uuid } from "@/lib/common/utils";
 import { beginDataTabNavigation, endDataTabNavigation, isCurrentDataTabNavigation } from "@/lib/tabs/dataTabNavigationGeneration";
@@ -371,7 +371,7 @@ async function openTableTarget(target: NavigationTarget, options: NavigationOpen
       await queryStore.executeTabSql(tabId, fallbackSql, { pagination: { limit: pageLimit, offset: 0 } });
       if (!isCurrentTarget()) return;
       const retryTab = queryStore.tabs.find((tab) => tab.id === tabId);
-      if (shouldKeepRowIdLocatorDisabled(retryTab?.result)) markRowIdLocatorUnsupported(target.connectionId, locatorTableKey);
+      if (shouldKeepRowIdLocatorDisabled(retryTab?.result)) markRowIdLocatorUnsupportedForError(target.connectionId, locatorTableKey, queryResultErrorText(firstResult));
     }
     // 保存的默认筛选/排序随首查执行失败（列被删/改名，schema 漂移）：镜像
     // #12647 的降级契约——清掉过期默认值并不带它们重试一次，表仍能打开；
@@ -444,7 +444,7 @@ async function openTableTarget(target: NavigationTarget, options: NavigationOpen
         ...(metadata.accessMethod ? { accessMethod: metadata.accessMethod } : {}),
       });
       if (!fellBackToLimitZero && !firstQueryFailed && ((useRowId && !eagerIncludeRowId) || config.db_type === "tdengine")) {
-        const newSql = await buildTableSelectSql({
+        const postMetaSqlOptions = {
           databaseType: effectiveDbType,
           driverProfile: config.driver_profile,
           serverVersion: connectionStore.getConfig(target.connectionId)?.database_info?.productVersion,
@@ -460,14 +460,31 @@ async function openTableTarget(target: NavigationTarget, options: NavigationOpen
           primaryKeys,
           columns: columns.map((column) => column.name),
           ...tableDataLargeValuePreviewOptions(effectiveDbType, columns, primaryKeys, pageLimit, config.db_type === "jdbc"),
-          includeRowId: true,
+          includeRowId: useRowId,
           orderBy: savedOrderBy ?? defaultSort.orderBy,
           limit: pageLimit,
-        });
-        if (!isCurrentTarget()) return;
+        };
+        const newSql = await buildTableSelectSql(postMetaSqlOptions);
+        if (!isCurrentTarget() || !isCurrentGeneration()) return;
+        const cancelCountBeforeSecondExecute = queryStore.tabs.find((tab) => tab.id === tabId)?.cancelRequestCount ?? 0;
         queryStore.updateSql(tabId, newSql);
         await queryStore.executeTabSql(tabId, newSql, { pagination: { limit: pageLimit, offset: 0 } });
-        if (!savedOrderBy && isCurrentTarget() && targetTab) applyTableDefaultSortResult(targetTab, defaultSort, queryStore.sortTabResultLocally);
+        if (!isCurrentTarget()) return;
+        const tabAfterSecondExecute = queryStore.tabs.find((tab) => tab.id === tabId);
+        const secondResult = tabAfterSecondExecute?.result;
+        const cancelRequestedDuringSecondExecute = (tabAfterSecondExecute?.cancelRequestCount ?? 0) > cancelCountBeforeSecondExecute;
+        if (!cancelRequestedDuringSecondExecute && tabAfterSecondExecute?.isCancelling !== true && shouldRetryWithoutRowIdLocator(newSql, secondResult)) {
+          const fallbackSql = await buildTableSelectSql({ ...postMetaSqlOptions, includeRowId: false });
+          if (!isCurrentTarget() || !isCurrentGeneration()) return;
+          queryStore.updateSql(tabId, fallbackSql);
+          await queryStore.executeTabSql(tabId, fallbackSql, { pagination: { limit: pageLimit, offset: 0 } });
+          if (!isCurrentTarget()) return;
+          const retryTab = queryStore.tabs.find((tab) => tab.id === tabId);
+          if (shouldKeepRowIdLocatorDisabled(retryTab?.result)) markRowIdLocatorUnsupportedForError(target.connectionId, locatorTableKey, queryResultErrorText(secondResult));
+        }
+        const finalTab = queryStore.tabs.find((tab) => tab.id === tabId);
+        const secondQueryFailed = cancelRequestedDuringSecondExecute || finalTab?.isCancelling === true || (finalTab?.result !== undefined && isQueryExecutionErrorResult(finalTab.result));
+        if (!savedOrderBy && !secondQueryFailed && isCurrentTarget() && targetTab) applyTableDefaultSortResult(targetTab, defaultSort, queryStore.sortTabResultLocally);
       }
     } catch (reason) {
       console.error("[DBX] ERROR fetching table metadata:", reason);
