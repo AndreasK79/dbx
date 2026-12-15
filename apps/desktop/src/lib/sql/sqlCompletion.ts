@@ -2176,6 +2176,7 @@ export interface SqlCompletionProviderInput {
   quoteIdentifiers?: boolean;
   functionCompletionIncludeParams?: boolean;
   sequenceCompletionEnabled?: boolean;
+  snippetSingleLine?: boolean;
   completionMatchMode?: SqlCompletionMatchMode;
 }
 
@@ -2204,6 +2205,7 @@ export function buildSqlCompletionItems(
     quoteIdentifiers?: boolean;
     functionCompletionIncludeParams?: boolean;
     sequenceCompletionEnabled?: boolean;
+    snippetSingleLine?: boolean;
     completionMatchMode?: SqlCompletionMatchMode;
     parameterOptions?: SqlBracedParameterOptions;
   },
@@ -2301,7 +2303,7 @@ class SqlCompletionProvider {
     this.items.push(...buildLocalVariableItems(context, this.matchMode));
     if (!pendingJoinKeyword && !context.exclusiveTableSuggestions && !context.exclusiveColumnSuggestions && !context.exclusiveRoutineSuggestions) {
       if (!preferReferencedColumns && !context.dataTypeContext) {
-        this.items.push(...buildSnippetItems(context.prefix, snippets.filter(shouldFormatBuiltinSnippet), this.input.keywordCase, this.databaseType, this.matchMode));
+        this.items.push(...buildSnippetItems(context.prefix, snippets.filter(shouldFormatBuiltinSnippet), this.input.keywordCase, this.databaseType, this.matchMode, this.input.snippetSingleLine));
       }
       if ((!preferReferencedColumns && !context.dataTypeContext) || context.suggestRoutines) {
         const functionItems = context.dataTypeContext
@@ -8436,7 +8438,7 @@ function snippetCompactVariants(value: string): string[] {
   return compact !== value && compact.length > 0 ? [value, compact] : [value];
 }
 
-function buildSnippetItems(prefix: string, snippets: SqlSnippet[], keywordCase?: SqlKeywordCase, databaseType?: DatabaseType, matchMode: SqlCompletionMatchMode = "fuzzy"): SqlCompletionItem[] {
+function buildSnippetItems(prefix: string, snippets: SqlSnippet[], keywordCase?: SqlKeywordCase, databaseType?: DatabaseType, matchMode: SqlCompletionMatchMode = "fuzzy", singleLine = false): SqlCompletionItem[] {
   if (!prefix) return [];
   return snippets
     .filter((snippet) => {
@@ -8466,7 +8468,7 @@ function buildSnippetItems(prefix: string, snippets: SqlSnippet[], keywordCase?:
       const baseBoost = matchesByPrefix ? 400 : 0;
       // Placeholder replacement runs on the original (UPPER-case) body first,
       // then keyword casing is applied to both variants uniformly.
-      const resolvedBody = resolveSqlSnippetBodyForDatabase(snippet, databaseType);
+      const resolvedBody = resolveSqlSnippetBodyForDatabase(snippet, databaseType, singleLine);
       const body = applyBuiltinSnippetKeywordCase(snippet, resolvedBody, keywordCase);
       const apply = finalizeSnippetCursor(applyBuiltinSnippetKeywordCase(snippet, applyBuiltinSnippetPlaceholders(snippet, resolvedBody), keywordCase));
       const compactPrefix = snippetCompactText(snippet.prefix);
