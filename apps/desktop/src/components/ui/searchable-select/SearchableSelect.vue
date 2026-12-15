@@ -180,12 +180,19 @@ function highlightSelectedOption() {
   highlightIndex.value = selectedIndex >= 0 ? selectedIndex : 0;
 }
 
+// Only the component's own option rows carry the data-searchable-option marker:
+// the option-action slot renders consumer buttons (the toolbar's copy-name
+// button) inside the same list, and a bare querySelectorAll("button")
+// interleaves them with the rows, landing a list index on the wrong element.
+function selectableOptionRows(container: HTMLElement) {
+  return container.querySelectorAll<HTMLElement>("[data-searchable-option]");
+}
+
 async function scrollHighlightedOptionIntoView() {
   await nextTick();
   const container = listContainer.value;
   if (!container || highlightIndex.value < 0) return;
-  const buttons = container.querySelectorAll("button");
-  const target = buttons[highlightIndex.value];
+  const target = selectableOptionRows(container)[highlightIndex.value];
   target?.scrollIntoView({ block: "nearest" });
   void updateHelpPanelOffset();
 }
@@ -277,7 +284,7 @@ async function updateHelpPanelOffset() {
   const card = listCard.value;
   const panel = helpPanel.value?.element;
   const optionIndex = filteredOptions.value.indexOf(activeHelpOption.value);
-  const option = optionIndex >= 0 ? listContainer.value?.querySelectorAll("button")[optionIndex] : undefined;
+  const option = optionIndex >= 0 && listContainer.value ? selectableOptionRows(listContainer.value)[optionIndex] : undefined;
   if (!card || !panel || !option) {
     helpPanelOffsetTop.value = 0;
     return;
@@ -413,6 +420,7 @@ defineExpose({
                 <button
                   type="button"
                   tabindex="-1"
+                  data-searchable-option
                   :title="optionTooltip(option) ? undefined : optionTitle(option)"
                   :class="
                     cn(
@@ -442,6 +450,7 @@ defineExpose({
                 v-if="canSelectCustom"
                 type="button"
                 tabindex="-1"
+                data-searchable-option
                 :title="customOptionValue"
                 :class="
                   cn(
@@ -465,6 +474,7 @@ defineExpose({
               v-else-if="canSelectCustom"
               type="button"
               tabindex="-1"
+              data-searchable-option
               :title="customOptionValue"
               :class="
                 cn(
