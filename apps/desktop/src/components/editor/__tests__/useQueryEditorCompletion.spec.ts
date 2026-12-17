@@ -580,7 +580,6 @@ describe("SQL completion replacement ranges", () => {
 
 describe("QueryEditor completion provider ownership", () => {
   it.each([
-    ["WHERE", "SELECT * FROM users WHERE"],
     ["AND", "SELECT * FROM users WHERE id = 1 AND"],
     ["ON", "SELECT * FROM users JOIN teams ON"],
   ])("does not open SQL completion for a space after %s", async (_clause, sql) => {
@@ -620,6 +619,8 @@ describe("QueryEditor completion provider ownership", () => {
     ["a projection comma", "SELECT id, FROM users", "SELECT id,".length],
     ["UPDATE ... SET", "UPDATE users SET WHERE id = 1", "UPDATE users SET".length],
     ["an assignment comma", "UPDATE users SET id = 1, WHERE id = 1", "UPDATE users SET id = 1,".length],
+    // Upstream #17229 restored FROM/WHERE spaces as completion triggers.
+    ["WHERE", "SELECT * FROM users WHERE", "SELECT * FROM users WHERE".length],
   ])("opens SQL completion for a space after %s", async (_clause, modelValue, cursor) => {
     const schema = "CREATE TABLE users (id INT, label TEXT);\n";
     const { completion, currentView, provide, startCompletion } = createHarness({ modelValue: schema + modelValue, database: undefined }, undefined, true);

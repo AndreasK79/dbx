@@ -103,14 +103,6 @@ export default async function SponsorsPage({ params }: { params: Promise<{ lang:
       action: t.apinebulaSponsorAction,
     },
     {
-      name: "JumpServer",
-      href: "https://www.jumpserver.org/",
-      logo: "/sponsors/jumpserver-tight.png",
-      logoClass: "w-full object-contain",
-      description: t.jumpserverSponsorDesc,
-      action: t.jumpserverSponsorAction,
-    },
-    {
       name: "RainYun",
       href: "https://www.rainyun.com/MTE5Mjc4Ng==_",
       logo: "/sponsors/rainyun-tight.png",
@@ -176,6 +168,14 @@ export default async function SponsorsPage({ params }: { params: Promise<{ lang:
     },
   ];
   const partnerItems = [
+    {
+      name: "JumpServer",
+      href: "https://www.jumpserver.org/",
+      logo: "/sponsors/jumpserver-tight.png",
+      logoClass: "w-full object-contain",
+      description: t.jumpserverSponsorDesc,
+      action: t.jumpserverSponsorAction,
+    },
     {
       name: "1Panel",
       href: "https://1panel.cn/",
