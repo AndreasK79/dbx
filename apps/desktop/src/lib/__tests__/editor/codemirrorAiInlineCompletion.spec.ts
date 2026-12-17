@@ -314,20 +314,62 @@ describe("createAiInlineCompletionExtension", () => {
     harness.parent.remove();
   });
 
-  it("clears the ghost and stops the trigger while the completion popup is open", async () => {
+  it("keeps the ghost while the completion popup is open", async () => {
     const harness = createHarness();
-    const { view, request } = harness;
+    const { view } = harness;
     setGhost(view, "ers");
     harness.isCompletionActive.mockReturnValue(true);
     // Any transaction re-runs the plugin update; an empty one is enough here.
     view.dispatch(view.state.update({}));
     await flush();
 
-    expect(aiInlineGhostTextAt(view.state)).toBeNull();
+    expect(aiInlineGhostTextAt(view.state)).toEqual({ from: 16, text: "ers" });
+    view.destroy();
+    harness.parent.remove();
+  });
 
+  it("still requests a suggestion while the completion popup is open", async () => {
+    const harness = createHarness();
+    const { view, request } = harness;
+    harness.isCompletionActive.mockReturnValue(true);
     typeText(view, "e");
     await advanceDebounce();
-    expect(request).not.toHaveBeenCalled();
+
+    expect(request).toHaveBeenCalledOnce();
+    expect(aiInlineGhostTextAt(view.state)).toEqual({ from: 17, text: "ers" });
+    view.destroy();
+    harness.parent.remove();
+  });
+
+  it("lets Tab fall through to the completion popup while it is open", () => {
+    const harness = createHarness();
+    const { view, fallbackTab } = harness;
+    setGhost(view, "ers");
+    harness.isCompletionActive.mockReturnValue(true);
+
+    expect(pressKey(view, "Tab")).toBe(true);
+    expect(fallbackTab).toHaveBeenCalledOnce();
+    expect(view.state.doc.toString()).toBe("SELECT * FROM us");
+    expect(aiInlineGhostTextAt(view.state)).toEqual({ from: 16, text: "ers" });
+    view.destroy();
+    harness.parent.remove();
+  });
+
+  it("lets Escape fall through to the completion popup while it is open", () => {
+    const harness = createHarness();
+    const { view, fallbackEscape } = harness;
+    setGhost(view, "ers");
+    harness.isCompletionActive.mockReturnValue(true);
+
+    expect(pressKey(view, "Escape")).toBe(true);
+    expect(fallbackEscape).toHaveBeenCalledOnce();
+    expect(aiInlineGhostTextAt(view.state)).toEqual({ from: 16, text: "ers" });
+
+    // Once the popup is gone, Escape belongs to the ghost again.
+    harness.isCompletionActive.mockReturnValue(false);
+    expect(pressKey(view, "Escape")).toBe(true);
+    expect(fallbackEscape).toHaveBeenCalledOnce();
+    expect(aiInlineGhostTextAt(view.state)).toBeNull();
     view.destroy();
     harness.parent.remove();
   });

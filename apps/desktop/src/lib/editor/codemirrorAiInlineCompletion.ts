@@ -72,7 +72,7 @@ export interface AiInlineCompletionExtensionOptions {
   isEnabled: () => boolean;
   /** True while an IME composition is active in the editor. */
   isComposing: (view: EditorView) => boolean;
-  /** True while the metadata completion popup is open — it outranks the ghost. */
+  /** True while the metadata completion popup is open. While it is, Tab/Escape belong to it. */
   isCompletionActive: (view: EditorView) => boolean;
   /** Streams one continuation for the cursor position. */
   request: (doc: Text, head: number) => Promise<string | null>;
@@ -84,10 +84,14 @@ export interface AiInlineCompletionExtensionOptions {
 /**
  * Inline AI ghost text for the query editor: a greyed-out continuation widget
  * at the main cursor, Tab to accept (one undoable transaction), Escape to
- * dismiss. Owns its high-precedence keymap; both bindings return false when no
- * ghost is active so the editor's existing Tab/Escape handling is untouched.
- * The ghost never coexists with the completion popup — whichever UI opens
- * second cancels the other.
+ * dismiss. Owns its high-precedence keymap; every binding returns false when
+ * it has nothing to do, so the editor's existing Tab/Escape handling is
+ * untouched. The ghost coexists with the metadata completion popup — with
+ * activateOnTyping the popup is open nearly the whole time the user types, so
+ * a "popup or ghost, never both" policy would keep the ghost from ever
+ * appearing. Instead the popup outranks the ghost for the keys while it is
+ * open: Tab accepts the popup's selection and Escape closes the popup; once
+ * it is closed, Tab accepts the ghost and Escape dismisses it.
  */
 export function createAiInlineCompletionExtension(options: AiInlineCompletionExtensionOptions): Extension {
   const debounceMs = options.debounceMs ?? AI_INLINE_COMPLETION_DEBOUNCE_MS;
@@ -98,13 +102,15 @@ export function createAiInlineCompletionExtension(options: AiInlineCompletionExt
     const selection = view.state.selection;
     if (selection.ranges.length !== 1 || !selection.main.empty) return false;
     if (options.isComposing(view)) return false;
-    if (options.isCompletionActive(view)) return false;
     return true;
   }
 
   function acceptGhost(view: EditorView): boolean {
     const ghost = view.state.field(aiInlineGhostField, false);
     if (!ghost || view.state.readOnly || options.isComposing(view)) return false;
+    // The metadata popup owns Tab while it is open — the user is navigating
+    // its list, so Tab must keep accepting its selection, not the ghost.
+    if (options.isCompletionActive(view)) return false;
     view.dispatch({
       changes: { from: ghost.from, insert: ghost.text },
       selection: { anchor: ghost.from + ghost.text.length },
@@ -116,6 +122,9 @@ export function createAiInlineCompletionExtension(options: AiInlineCompletionExt
 
   function dismissGhost(view: EditorView): boolean {
     if (!view.state.field(aiInlineGhostField, false)) return false;
+    // Escape closes the completion popup first; a second Escape dismisses
+    // the ghost once no popup is left to consume the key.
+    if (options.isCompletionActive(view)) return false;
     view.dispatch({ effects: setAiInlineGhost.of(null) });
     return true;
   }
@@ -158,9 +167,9 @@ export function createAiInlineCompletionExtension(options: AiInlineCompletionExt
           this.clearTimer();
           if (shouldSuggest(view)) this.schedule(view);
         } else if (!shouldSuggest(view)) {
-          // The completion popup outranks the ghost, and focus leaving the
-          // editor invalidates it: whichever happens last cancels the ghost
-          // and its pending trigger.
+          // Focus leaving the editor, a selection made mid-pause, or a
+          // started IME composition invalidate the pending trigger and the
+          // visible ghost.
           this.clearTimer();
           clearGhostAsync(view);
         }

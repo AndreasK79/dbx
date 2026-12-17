@@ -2693,8 +2693,9 @@ const codeMirrorLifecycle = useQueryEditorCodeMirror({
         initializedRuntime.previewRangeComp.of(sqlExtensions.buildPreviewRangeExtension()),
         sqlExtensions.buildResultSourceRangeExtension(),
         // Ghost text must be mounted before the editor's own Prec.highest
-        // Tab/Escape keymap below: an active ghost wins those keys, and both
-        // bindings fall through untouched when there is none.
+        // Tab/Escape keymap below: an active ghost wins those keys unless
+        // the completion popup is open (it outranks the ghost), and both
+        // bindings fall through untouched when there is no ghost.
         createAiInlineCompletionExtension({
           isEnabled: aiInlineCompletion.isEnabled,
           isComposing: isEditorComposing,
