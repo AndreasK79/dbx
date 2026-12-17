@@ -11915,6 +11915,8 @@ export default withEnglishFallback({
     showCurrentStatementFrameDescription: "开启后，在 SQL 编辑器中用外框线标出当前可执行语句；关闭后不显示外框线。",
     showInsertValueHints: "显示 INSERT 值列名提示",
     showInsertValueHintsDescription: "开启后，在 INSERT ... VALUES 或 INSERT ... SELECT 的每个值/投影旁显示对应列名提示。",
+    aiInlineCompletionEnabled: "SQL 编辑器内联 AI 补全",
+    aiInlineCompletionEnabledDescription: "输入时在光标处显示灰色的 AI 续写建议；Tab 采纳，Esc 关闭。使用当前 AI 模型与连接的架构信息；仅在开启后才会发送请求。",
     showConnectionGroupPath: "显示查询连接完整分组路径",
     showConnectionGroupPathDescription: "开启后，查询页面右上角的连接选择器会在连接名称前显示完整分组路径；关闭后仅显示连接名称。",
     previewStatementRunButton: "预览语句执行按钮",

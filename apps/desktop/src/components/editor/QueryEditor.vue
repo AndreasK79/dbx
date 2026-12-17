@@ -140,6 +140,8 @@ import type { ShortcutActionId } from "@/lib/editor/shortcutRegistry";
 import { selectionMatchOccurrences } from "@/lib/editor/codemirrorSelectionMatches";
 
 import { createInsertValueHintsExtension, requestInsertValueHintsRefresh, supportsInsertValueHints } from "@/lib/editor/codemirrorInsertValueHints";
+import { createAiInlineCompletionExtension } from "@/lib/editor/codemirrorAiInlineCompletion";
+import { useAiInlineCompletion } from "./useAiInlineCompletion";
 import { foldedRanges } from "@codemirror/language";
 import type { SavedSqlEditorFold } from "@/lib/app/savedSqlEditorPosition";
 import { createConsistentFoldGutter } from "@/lib/editor/codemirrorFoldGutter";
@@ -2420,6 +2422,16 @@ function isEditorComposing(currentView: EditorViewType): boolean {
   return currentView.compositionStarted || currentView.composing;
 }
 
+// Inline AI ghost completions (#17217). The composable owns the request
+// policy (active model, cached schema, cancellation); the CodeMirror
+// extension owns debounce, rendering and the Tab/Escape keymap.
+const aiInlineCompletion = useAiInlineCompletion({
+  props,
+  view,
+  settingsStore,
+  getConnection: () => (props.connectionId ? connectionStore.getConfig(props.connectionId) : undefined),
+});
+
 function flushImeComposition() {
   const currentView = view.value;
   if (!currentView || !pendingImeModelEmit) return;
@@ -2680,6 +2692,16 @@ const codeMirrorLifecycle = useQueryEditorCodeMirror({
         }),
         initializedRuntime.previewRangeComp.of(sqlExtensions.buildPreviewRangeExtension()),
         sqlExtensions.buildResultSourceRangeExtension(),
+        // Ghost text must be mounted before the editor's own Prec.highest
+        // Tab/Escape keymap below: an active ghost wins those keys, and both
+        // bindings fall through untouched when there is none.
+        createAiInlineCompletionExtension({
+          isEnabled: aiInlineCompletion.isEnabled,
+          isComposing: isEditorComposing,
+          isCompletionActive: (currentView) => initializedRuntime.codeMirrorCompletionStatus?.(currentView.state) != null,
+          request: aiInlineCompletion.request,
+          cancelRequest: aiInlineCompletion.cancel,
+        }),
         Prec.highest(
           keymap.of([
             { key: "'", run: handleSqlSingleQuote },
