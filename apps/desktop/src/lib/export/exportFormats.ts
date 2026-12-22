@@ -1,6 +1,6 @@
 import type { DatabaseType, QueryResult } from "@/types/database";
 import * as api from "@/lib/backend/api";
-import { escapeCsvField, type CsvQuoteMode, type CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
+import { escapeCsvField, type CsvQuoteMode, type CsvExportMode, type CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
 import { DEFAULT_CSV_NULL_LITERAL } from "@/lib/export/csvNullMode";
 import type { SqlInsertDialect, SqlInsertMode } from "@/lib/export/sqlInsertMode";
 
@@ -8,13 +8,18 @@ export type ExportCellValue = string | number | boolean | null;
 
 /**
  * The third argument accepts both the export dialog's full options object and
- * the bare quote-mode string callers pass elsewhere in the codebase; with a
- * bare mode the fourth argument carries the NULL literal (upstream callers).
+ * the bare mode string callers pass elsewhere in the codebase (quote mode or
+ * upstream's #17426 Excel variants); with a bare mode the fourth argument
+ * carries the NULL literal (upstream callers).
  * The NULL literal defaults to `\N` — NULL and the empty string stay
  * distinguishable, matching the Rust formatter's request default.
  */
-export function formatCsv(columns: string[], rows: ExportCellValue[][], options: Partial<CsvTextFormatOptions & { nullLiteral?: string }> | CsvQuoteMode = {}, nullLiteralArg?: string): string {
-  const { quoteMode = "all", delimiter = ",", quoteChar = '"', includeHeader = true, nullLiteral } = typeof options === "string" ? { quoteMode: options, nullLiteral: nullLiteralArg } : options;
+export function formatCsv(columns: string[], rows: ExportCellValue[][], options: Partial<CsvTextFormatOptions & { nullLiteral?: string }> | CsvExportMode = {}, nullLiteralArg?: string): string {
+  const { quoteMode: rawMode = "all", delimiter = ",", quoteChar = '"', includeHeader = true, nullLiteral } = typeof options === "string" ? { quoteMode: options, nullLiteral: nullLiteralArg } : options;
+  // 上游 #17426：Excel 兼容模式把 ≥12 位 ASCII 整数写成 `="..."` 常量公式，
+  // 之后回落到基础引号模式（allExcel→all，necessaryExcel→necessary）。
+  const excel = rawMode === "allExcel" || rawMode === "necessaryExcel";
+  const quoteMode: CsvQuoteMode = rawMode === "necessaryExcel" ? "necessary" : rawMode === "allExcel" ? "all" : rawMode;
   const literal = nullLiteral ?? nullLiteralArg ?? DEFAULT_CSV_NULL_LITERAL;
   const header = columns.map((column) => escapeCsvField(column, quoteMode, delimiter, quoteChar)).join(delimiter);
   // NULL 写成独立字面量、空字符串写成空字段，否则导入端无法把两者区分开
@@ -33,7 +38,9 @@ export function formatCsv(columns: string[], rows: ExportCellValue[][], options:
           // strings 当 all 处理），数值/布尔裸写——与 Rust push_csv_value_formatted 的
           // Value 分发对齐；NULL 字面量沿用 necessary，裸 `\N` 才能被回读端识别。
           if (quoteMode === "strings" && typeof cell !== "string") return String(cell);
-          return escapeCsvField(String(cell), quoteMode, delimiter, quoteChar);
+          const text = String(cell);
+          if (excel && text.length <= 255 && /^-?[0-9]{12,}$/.test(text)) return `"=""${text}"""`;
+          return escapeCsvField(text, quoteMode, delimiter, quoteChar);
         })
         .join(delimiter),
     )

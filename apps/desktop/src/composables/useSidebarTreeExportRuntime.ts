@@ -37,7 +37,7 @@ import {
   structurePreviewTitle,
   structurePreviewDdlStorageType,
 } from "@/components/sidebar/sidebarTreeDialogState";
-import type { CsvQuoteMode } from "@/lib/export/csvQuoteMode";
+import { csvExportMode, type CsvExportMode } from "@/lib/export/csvQuoteMode";
 import { csvNullLiteralForMode } from "@/lib/export/csvNullMode";
 import { sanitizeExportBaseName } from "@/lib/export/saveTextFile";
 import type { SqlInsertDialect } from "@/lib/export/sqlInsertMode";
@@ -74,7 +74,7 @@ interface SidebarTableExportTarget {
   batchSize: number;
   rowLimit: number | null;
   csvWithoutBom: boolean;
-  csvQuoteMode: CsvQuoteMode;
+  csvQuoteMode: CsvExportMode;
   csvDelimiter: string;
   csvQuoteChar: string;
   csvIncludeHeader: boolean;
@@ -514,7 +514,7 @@ export function useSidebarTreeExportRuntime(options: SidebarTreeExportRuntimeOpt
       batchSize: editorSettings.exportBatchSize,
       rowLimit: editorSettings.exportRowLimitEnabled ? editorSettings.exportRowLimit : null,
       csvWithoutBom: editorSettings.csvWithoutBom,
-      csvQuoteMode: editorSettings.csvQuoteMode,
+      csvQuoteMode: csvExportMode(editorSettings),
       csvDelimiter: editorSettings.csvExportDelimiter,
       csvQuoteChar: editorSettings.csvExportQuoteChar,
       csvIncludeHeader: editorSettings.csvExportIncludeHeader,

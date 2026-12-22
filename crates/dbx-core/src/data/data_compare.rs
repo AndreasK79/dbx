@@ -12,8 +12,8 @@ use crate::query::{execute_sql_statement_with_options, QueryExecutionOptions};
 use crate::schema::get_columns_core;
 use crate::sql_dialect::{
     build_count_table_sql, build_iris_table_select_sql, firebird_rows_clause, pagination_strategy,
-    qualified_table_name, quote_iris_identifier, quote_table_identifier, table_data_qualified_table_name,
-    uses_single_row_insert_statements, PaginationContext, TablePaginationStrategy,
+    qualified_table_name, quote_iris_identifier, quote_table_identifier, sqlserver_select_top_clause,
+    table_data_qualified_table_name, uses_single_row_insert_statements, PaginationContext, TablePaginationStrategy,
 };
 use crate::transfer::{
     generate_comment_ddl, generate_create_table_ddl, is_identity_column_extra,
@@ -1360,7 +1360,10 @@ fn build_data_compare_select_sql(
         ),
         TablePaginationStrategy::SqlServerTop => {
             if offset == 0 {
-                return format!("SELECT TOP ({row_limit}) {select_columns} FROM {table}{order_by}");
+                return format!(
+                    "SELECT {} {select_columns} FROM {table}{order_by}",
+                    sqlserver_select_top_clause(row_limit)
+                );
             }
             let page_alias = quote_table_identifier(Some(DatabaseType::SqlServer), "dbx_page");
             let row_number_alias = quote_table_identifier(Some(DatabaseType::SqlServer), "__dbx_row_num");
@@ -1664,7 +1667,10 @@ fn build_keyset_data_compare_select_sql(
         .unwrap_or_default();
 
     if database_type == DatabaseType::SqlServer {
-        format!("SELECT TOP ({row_limit}) {select_columns} FROM {table}{where_sql} ORDER BY {order_by}")
+        format!(
+            "SELECT {} {select_columns} FROM {table}{where_sql} ORDER BY {order_by}",
+            sqlserver_select_top_clause(row_limit)
+        )
     } else {
         format!("SELECT {select_columns} FROM {table}{where_sql} ORDER BY {order_by} LIMIT {row_limit};")
     }
@@ -1912,7 +1918,7 @@ fn build_limited_sampling_select_sql(
         }
         TablePaginationStrategy::SqlServerTop => {
             let order = order_by.map(|order_by| format!(" ORDER BY {order_by}")).unwrap_or_default();
-            format!("SELECT TOP ({row_limit}) {select_columns} FROM {table}{order}")
+            format!("SELECT {} {select_columns} FROM {table}{order}", sqlserver_select_top_clause(row_limit))
         }
         TablePaginationStrategy::OdbcTop => {
             let order = order_by.map(|order_by| format!(" ORDER BY {order_by}")).unwrap_or_default();
@@ -2003,7 +2009,10 @@ fn build_sampling_select_sql(
                 format!("SELECT {select_columns} FROM {table} TABLESAMPLE SYSTEM (1) LIMIT {sample_size}")
             }
             DatabaseType::SqlServer => {
-                format!("SELECT TOP ({sample_size}) {select_columns} FROM {table} TABLESAMPLE ({sample_size} ROWS)")
+                format!(
+                    "SELECT {} {select_columns} FROM {table} TABLESAMPLE ({sample_size} ROWS)",
+                    sqlserver_select_top_clause(sample_size)
+                )
             }
             DatabaseType::Mysql | DatabaseType::Doris | DatabaseType::StarRocks | DatabaseType::Goldendb => {
                 format!("SELECT {select_columns} FROM {table} ORDER BY RAND() LIMIT {sample_size}")
@@ -2093,7 +2102,8 @@ fn build_sampling_select_sql(
                 }
                 DatabaseType::SqlServer => {
                     format!(
-                        "SELECT TOP ({random_count}) {select_columns} FROM {table} TABLESAMPLE ({random_count} ROWS)"
+                        "SELECT {} {select_columns} FROM {table} TABLESAMPLE ({random_count} ROWS)",
+                        sqlserver_select_top_clause(random_count)
                     )
                 }
                 DatabaseType::Mysql | DatabaseType::Doris | DatabaseType::StarRocks | DatabaseType::Goldendb => {
@@ -3792,7 +3802,7 @@ mod tests {
         let keys = vec!["id".to_string()];
         assert_eq!(
             build_keyset_data_compare_select_sql(DatabaseType::SqlServer, "dbo", "users", &columns, &keys, 500, None),
-            "SELECT TOP (500) [id], [name] FROM [dbo].[users] ORDER BY [id] ASC"
+            "SELECT TOP 500 [id], [name] FROM [dbo].[users] ORDER BY [id] ASC"
         );
         let boundary = keyset_boundary_literals(DatabaseType::SqlServer, &[json!(42), json!("x")], &[0]).unwrap();
         assert_eq!(
@@ -3805,7 +3815,7 @@ mod tests {
                 500,
                 Some(&boundary)
             ),
-            "SELECT TOP (500) [id], [name] FROM [dbo].[users] WHERE [id] > 42 ORDER BY [id] ASC"
+            "SELECT TOP 500 [id], [name] FROM [dbo].[users] WHERE [id] > 42 ORDER BY [id] ASC"
         );
     }
 
@@ -3817,7 +3827,7 @@ mod tests {
         let mssql = keyset_boundary_literals(DatabaseType::SqlServer, &row, &[0, 1]).unwrap();
         assert_eq!(
             build_keyset_data_compare_select_sql(DatabaseType::SqlServer, "dbo", "t", &columns, &keys, 10, Some(&mssql)),
-            "SELECT TOP (10) [a], [b], [v] FROM [dbo].[t] WHERE ([a] > 1) OR ([a] = 1 AND [b] > N'o''k') ORDER BY [a] ASC, [b] ASC"
+            "SELECT TOP 10 [a], [b], [v] FROM [dbo].[t] WHERE ([a] > 1) OR ([a] = 1 AND [b] > N'o''k') ORDER BY [a] ASC, [b] ASC"
         );
         let pg = keyset_boundary_literals(DatabaseType::Postgres, &row, &[0, 1]).unwrap();
         assert_eq!(
@@ -3872,7 +3882,7 @@ mod tests {
                 50,
                 0,
             ),
-            "SELECT TOP (50) [id], [name] FROM [dbo].[users] ORDER BY [id] ASC"
+            "SELECT TOP 50 [id], [name] FROM [dbo].[users] ORDER BY [id] ASC"
         );
     }
 
@@ -4135,11 +4145,10 @@ mod tests {
         );
 
         assert!(sql.contains("TABLESAMPLE (5 ROWS)"));
+        assert!(sql
+            .contains("SELECT TOP 2 [id], [tenant_id], [name] FROM [dbo].[EVENTS] ORDER BY [id] ASC, [tenant_id] ASC"));
         assert!(sql.contains(
-            "SELECT TOP (2) [id], [tenant_id], [name] FROM [dbo].[EVENTS] ORDER BY [id] ASC, [tenant_id] ASC"
-        ));
-        assert!(sql.contains(
-            "SELECT TOP (3) [id], [tenant_id], [name] FROM [dbo].[EVENTS] ORDER BY [id] DESC, [tenant_id] DESC"
+            "SELECT TOP 3 [id], [tenant_id], [name] FROM [dbo].[EVENTS] ORDER BY [id] DESC, [tenant_id] DESC"
         ));
         assert!(!sql.contains(" LIMIT "));
     }

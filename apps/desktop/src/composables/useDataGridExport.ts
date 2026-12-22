@@ -1,3 +1,4 @@
+import { csvExportMode } from "@/lib/export/csvQuoteMode";
 import { computed, type ComputedRef, type Ref, createApp, nextTick, watch, getCurrentScope, onScopeDispose } from "vue";
 import { getActivePinia } from "pinia";
 import { useI18n } from "vue-i18n";
@@ -25,7 +26,7 @@ import { buildDataGridCopyInsertStatement, type DataGridColumnInfo, type DataGri
 import { formatSqlInsert, formatTsv } from "@/lib/export/exportFormats";
 import { showSqlInsertModeDialog, type SqlExportColumnSelection, type SqlExportOptions, type SqlInsertMode } from "@/lib/export/sqlInsertMode";
 import { showCsvExportDialog } from "@/lib/export/csvExportDialog";
-import { csvFileExtension, type CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
+import { csvFileExtension, normalizeCsvQuoteMode, type CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
 import { resolveSqlExportColumnIndexes, sqlExportColumnChoices } from "@/lib/export/sqlExportColumns";
 import { summarizeExportRows } from "@/lib/export/exportDiagnostics";
 import { appendDebugLog, appendNativeProcessMemoryLog, getBrowserMemorySnapshot, isDebugLoggingEnabled } from "@/lib/backend/debugLog";
@@ -77,7 +78,9 @@ const FORMAT_META: Record<string, { ext: string; label: string }> = {
 /** mod 61: CSV 导出对话框确认后回写上次选择，下次打开对话框时预填。 */
 function rememberCsvExportChoices(store: ReturnType<typeof useSettingsStore>, options: CsvTextFormatOptions): void {
   store.updateEditorSettings({
-    csvQuoteMode: options.quoteMode,
+    // Settings persist the base mode only; Excel variants are derived at call
+    // time from csvLongIntegerAsText, never stored.
+    csvQuoteMode: normalizeCsvQuoteMode(options.quoteMode),
     csvExportDelimiter: options.delimiter,
     csvExportQuoteChar: options.quoteChar,
     csvExportIncludeHeader: options.includeHeader,
@@ -1483,7 +1486,7 @@ export function useDataGridExport(options: UseDataGridExportOptions) {
           onProgress(progress("Writing"));
           let writing: Promise<void>;
           if (format === "csv" && !hasLocators)
-            writing = api.exportQueryResultCsv(outputPath, names, selected.rows as CellValue[][], editorSettings.csvQuoteMode, {
+            writing = api.exportQueryResultCsv(outputPath, names, selected.rows as CellValue[][], csvExportMode(editorSettings), {
               delimiter: editorSettings.csvExportDelimiter,
               quoteChar: editorSettings.csvExportQuoteChar,
               includeHeader: editorSettings.csvExportIncludeHeader,
@@ -1492,7 +1495,11 @@ export function useDataGridExport(options: UseDataGridExportOptions) {
             });
           else if (format === "json" && !hasLocators) writing = api.exportQueryResultJson(outputPath, names, selected.rows as CellValue[][]);
           else if (format === "csv" || format === "json") {
-            const request = { ...selected, context: { ...selected.context, executionId }, format, quoteMode: ["all", "strings"].includes(editorSettings.csvQuoteMode) ? editorSettings.csvQuoteMode : "necessary", nullLiteral: csvNullLiteralForExportContext(context.value, editorSettings.csvNullMode) };
+            // mod 42: snapshot 导出保持类型感知（all/strings）；「never」对整段快照
+            // 不再有意义，回落到结构安全的 necessary。上游 #17426 的 Excel 变体
+            // 原样下发，由 Rust snapshot_export 写整数文本公式。
+            const snapshotQuoteMode = csvExportMode(editorSettings) === "never" ? "necessary" : csvExportMode(editorSettings);
+            const request = { ...selected, context: { ...selected.context, executionId }, format, quoteMode: snapshotQuoteMode, nullLiteral: csvNullLiteralForExportContext(context.value, editorSettings.csvNullMode) };
             writing = native ? api.exportSnapshotResult(request, outputPath, undefined, true) : api.exportSnapshotResult(request, outputPath, controller.signal);
           } else if (writeWorkbook) writing = writeWorkbook(outputPath, { columns: names, columnTypes: types, columnComments: xlsxComments, rows: selected.rows as CellValue[][] });
           else if (format === "markdown") writing = writeMarkdown(outputPath, names, selected.rows as CellValue[][], exportOptions.transposeMarkdown);
@@ -1637,7 +1644,7 @@ export function useDataGridExport(options: UseDataGridExportOptions) {
         onProgress({ exportId, tableName: title, rowsExported: result.rows.length, totalRows: result.rows.length, status: "Writing" });
         if (writeWorkbook) await writeWorkbook(outputPath, result);
         else if (format === "csv")
-          await api.exportQueryResultCsv(outputPath, result.columns, result.rows, settings.csvQuoteMode, {
+          await api.exportQueryResultCsv(outputPath, result.columns, result.rows, csvExportMode(settings), {
             delimiter: settings.csvExportDelimiter,
             quoteChar: settings.csvExportQuoteChar,
             includeHeader: settings.csvExportIncludeHeader,
@@ -1686,7 +1693,7 @@ export function useDataGridExport(options: UseDataGridExportOptions) {
 
         switch (format) {
           case "csv":
-            await api.exportQueryResultCsv(path, result.columns, result.rows, settings.csvQuoteMode, { nullLiteral: csvNullLiteralForExportContext(context.value, settings.csvNullMode), csvWithoutBom: settings.csvWithoutBom });
+            await api.exportQueryResultCsv(path, result.columns, result.rows, csvExportMode(settings), { nullLiteral: csvNullLiteralForExportContext(context.value, settings.csvNullMode), csvWithoutBom: settings.csvWithoutBom });
             break;
           case "xlsx":
             await writeXlsxResult(path, result, options.includeSqlSheet === true, xlsx?.autoFilter ?? false);
@@ -2704,7 +2711,8 @@ export function useDataGridExport(options: UseDataGridExportOptions) {
           }
         : {}),
       csvWithoutBom: editorSettings.csvWithoutBom,
-      csvQuoteMode: format === "csv" && csvOptions ? csvOptions.quoteMode : editorSettings.csvQuoteMode,
+      // 对话框确认过的选择优先（mod 61）；无对话框时按设置推导（含上游 #17426 的 Excel 变体）。
+      csvQuoteMode: format === "csv" && csvOptions ? csvOptions.quoteMode : csvExportMode(editorSettings),
       // 无对话框的后台/批量导出回退到上次对话框确认过的选择（mod 61）。
       ...(format === "csv"
         ? {
@@ -2972,7 +2980,8 @@ export function useDataGridExport(options: UseDataGridExportOptions) {
     const requestOptions = {
       ...(format === "sql" ? { selectedColumns: sqlExportOptions?.selectedColumns?.map((column) => ({ ...column })) } : {}),
       csvWithoutBom: editorSettings.csvWithoutBom,
-      csvQuoteMode: format === "csv" && csvOptions ? csvOptions.quoteMode : editorSettings.csvQuoteMode,
+      // 对话框确认过的选择优先（mod 61）；无对话框时按设置推导（含上游 #17426 的 Excel 变体）。
+      csvQuoteMode: format === "csv" && csvOptions ? csvOptions.quoteMode : csvExportMode(editorSettings),
       // 无对话框的后台/批量导出回退到上次对话框确认过的选择（mod 61）。
       ...(format === "csv"
         ? {

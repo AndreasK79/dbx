@@ -114,7 +114,7 @@ import { appendDebugLog, isDebugLoggingEnabled } from "@/lib/backend/debugLog";
 import { decodeMeilisearchDocumentPage, decodeMeilisearchSearchResult, type MeilisearchDocumentPage, type MeilisearchDocumentPageWire, type MeilisearchSearchResult, type MeilisearchSearchWireResult } from "@/lib/backend/meilisearchTransport";
 import type { XuguTablespaceInfo } from "@/types/database";
 import type { CreatedKey, EnqueuedTaskSummary, KeyCreateInput, KeyListItem, KeyPage, KeyUpdateInput, MeilisearchCreateIndexInput, MeilisearchSystemOverview, MeilisearchTask, TaskListInput, TaskPage, TaskSelector } from "@/types/meilisearchManagement";
-import type { CsvQuoteMode, CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
+import type { CsvExportMode, CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
 import type { SqlExportColumnSelection, SqlInsertDialect, SqlInsertMode } from "@/lib/export/sqlInsertMode";
 
 /** Normalize Tauri rejections once at the public backend boundary. */
@@ -2264,6 +2264,21 @@ export async function getColumns(connectionId: string, database: string, schema:
     currentSchema,
     ...(exactIdentity ? { exactIdentity: true } : {}),
   });
+}
+
+export interface TableMetadataBatchRequest {
+  connectionId: string;
+  database: string;
+  tables: { schema: string; name: string }[];
+}
+export interface TableMetadataBatchEntry {
+  table: { schema: string; name: string };
+  columns: ColumnInfo[];
+  indexes: IndexInfo[];
+  foreignKeys: ForeignKeyInfo[];
+}
+export async function getTableMetadataBatch(request: TableMetadataBatchRequest): Promise<TableMetadataBatchEntry[]> {
+  return invoke("get_table_metadata_batch", { request });
 }
 
 export async function getPluginTableMetadata(request: PluginTableMetadataRequest): Promise<PluginTableMetadata> {
@@ -7112,7 +7127,7 @@ export interface TableExportRequest {
   insertMode?: SqlInsertMode;
   insertDialect?: SqlInsertDialect;
   csvWithoutBom?: boolean;
-  csvQuoteMode?: CsvQuoteMode;
+  csvQuoteMode?: CsvExportMode;
   /** CSV 列分隔符（单字符字符串；后端取首字符）。 */
   csvDelimiter?: string;
   /** CSV 引号字符（单字符字符串；后端取首字符）。 */
@@ -7158,7 +7173,7 @@ export interface TableCsvExportOptions {
   pageSize?: number;
   timeoutSecs?: number;
   csvWithoutBom?: boolean;
-  csvQuoteMode?: CsvQuoteMode;
+  csvQuoteMode?: CsvExportMode;
   csvDelimiter?: string;
   csvQuoteChar?: string;
   csvIncludeHeader?: boolean;
@@ -7190,7 +7205,7 @@ export interface QueryResultExportRequest {
   format: "csv" | "xlsx" | "json" | "txt" | "sql";
   insertMode?: SqlInsertMode;
   csvWithoutBom?: boolean;
-  csvQuoteMode?: CsvQuoteMode;
+  csvQuoteMode?: CsvExportMode;
   /** CSV 列分隔符（单字符字符串；后端取首字符）。 */
   csvDelimiter?: string;
   /** CSV 引号字符（单字符字符串；后端取首字符）。 */
@@ -7495,10 +7510,11 @@ export async function exportQueryResultCsv(
   filePath: string,
   columns: string[],
   rows: readonly (readonly XlsxCellValue[])[],
-  csvQuoteMode: CsvQuoteMode = "all",
+  csvQuoteMode: CsvExportMode = "all",
   csvOptions: (Omit<Partial<CsvTextFormatOptions>, "quoteMode"> & { nullLiteral?: string; csvWithoutBom?: boolean }) | string = {},
+  csvWithoutBom = false,
 ): Promise<void> {
-  const options = typeof csvOptions === "string" ? { nullLiteral: csvOptions } : csvOptions;
+  const options = typeof csvOptions === "string" ? { nullLiteral: csvOptions, csvWithoutBom } : csvOptions;
   return invoke("export_query_result_csv", {
     request: {
       filePath,

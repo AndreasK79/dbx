@@ -11,6 +11,7 @@ import type { QueryEditorProps } from "../queryEditorTypes";
 import type { RedisCommandDocumentation } from "@/lib/redis/redisCommandDocs";
 import type { SqlCompletionColumn, SqlCompletionObject, SqlCompletionTable } from "@/lib/sql/sqlCompletion";
 import { analyzeSqlCompletion, type SqlCompletionAnalysisResult } from "@/lib/sql/sqlCompletionAnalysis";
+import { createEditorCompletionCachePool } from "@/lib/metadata/editorCompletionCache";
 
 vi.mock("@/stores/connectionStore", () => ({ COMPLETION_METADATA_CONCURRENCY: 4 }));
 vi.mock("@/lib/backend/api", () => ({}));
@@ -40,6 +41,10 @@ function createHarness(overrides: Partial<QueryEditorProps> = {}, configureMetad
   const view = shallowRef<EditorView | null>(currentView);
   const store = {
     getConfig: vi.fn(() => undefined),
+    // Upstream 63a8c32bf routes completion caches through the store; give the
+    // harness the real pool (matching upstream's own specs) plus a static revision.
+    acquireEditorCompletionCache: createEditorCompletionCachePool().acquire,
+    completionCacheRevision: vi.fn(() => 0),
     lookupLocalCompletionTables: vi.fn((): SqlCompletionTable[] => []),
     lookupLocalCompletionColumns: vi.fn((): SqlCompletionColumn[] => []),
     lookupLocalCompletionColumnsByPrefix: vi.fn(() => []),
@@ -579,10 +584,9 @@ describe("SQL completion replacement ranges", () => {
 });
 
 describe("QueryEditor completion provider ownership", () => {
-  it.each([
-    ["AND", "SELECT * FROM users WHERE id = 1 AND"],
-    ["ON", "SELECT * FROM users JOIN teams ON"],
-  ])("does not open SQL completion for a space after %s", async (_clause, sql) => {
+  // The ON case moved upstream: #17395 (0893ebe06) now deliberately opens join-
+  // condition completion after ON, covered by sqlClauseCompletion.spec.ts.
+  it.each([["AND", "SELECT * FROM users WHERE id = 1 AND"]])("does not open SQL completion for a space after %s", async (_clause, sql) => {
     const schema = "CREATE TABLE users (id INT, label TEXT);\nCREATE TABLE teams (team_id INT);\n";
     const { completion, currentView, provide, startCompletion } = createHarness({ modelValue: schema + sql, database: undefined }, undefined, true);
 

@@ -15,7 +15,23 @@ pub enum CsvQuoteMode {
     /// JSON 化的对象/数组），与 [`CsvQuoteMode::All`] 同路径；数值/布尔在
     /// [`push_csv_value_formatted`] 的类型分发里根本不会走到这里。
     Strings,
+    // Combined wire modes keep the existing CSV request and streaming APIs intact.
+    AllExcel,
+    NecessaryExcel,
 }
+
+impl CsvQuoteMode {
+    pub fn excel_integer_text(self) -> bool {
+        matches!(self, Self::AllExcel | Self::NecessaryExcel)
+    }
+
+    pub fn quotes_all(self) -> bool {
+        matches!(self, Self::All | Self::AllExcel)
+    }
+}
+
+/// Maximum length of a single text literal in an Excel formula.
+pub const EXCEL_TEXT_LITERAL_LIMIT: usize = 255;
 
 /// CSV 里 NULL 的默认字面量（`\N`，MySQL `SELECT ... INTO OUTFILE` 惯例）。
 ///
@@ -224,16 +240,19 @@ pub fn push_csv_field_with_format(out: &mut String, value: &str, format: &CsvTex
     match format.quote_mode {
         // 守卫前缀写在引号内：`"'-total"` 是合法的带引号字段，`'"-total"'` 不是
         // Strings（mod 42）与 All 同路径：进入这里的值都是文本，一律加引号；
+        // AllExcel（上游 #17426）字段级与 All 同路（quotes_all）。
         // 数值/布尔裸写的分流在 push_csv_value_formatted 的类型分发里。
-        CsvQuoteMode::All | CsvQuoteMode::Strings => {
+        CsvQuoteMode::All | CsvQuoteMode::Strings | CsvQuoteMode::AllExcel => {
             out.push(format.quote_char);
             push_formula_guard(out, value);
             push_csv_escaped_content(out, value, format.quote_char);
             out.push(format.quote_char);
         }
         // Never 显式不加引号（即使值含分隔符/引号/换行，由用户自担）；
-        // Necessary 只在破坏字段结构时加引号。
-        CsvQuoteMode::Necessary if csv_field_needs_quotes(value, format.delimiter, format.quote_char) => {
+        // Necessary 只在破坏字段结构时加引号；NecessaryExcel 字段级与 Necessary 同路。
+        CsvQuoteMode::Necessary | CsvQuoteMode::NecessaryExcel
+            if csv_field_needs_quotes(value, format.delimiter, format.quote_char) =>
+        {
             out.push(format.quote_char);
             push_formula_guard(out, value);
             push_csv_escaped_content(out, value, format.quote_char);
@@ -280,6 +299,24 @@ pub fn push_csv_text_value_with_quote(out: &mut String, value: &Value, quote_cha
 }
 
 fn push_csv_value_formatted(out: &mut String, value: &Value, format: &CsvTextFormat, quote_null: bool) {
+    // 上游 #17426：Excel 兼容导出把 ≥12 位 ASCII 整数写成 `="..."` 常量公式，
+    // Excel 才不会把长整数显示成科学计数/丢精度。
+    if format.quote_mode.excel_integer_text() {
+        let text = match value {
+            Value::String(text) => text.as_str(),
+            Value::Number(number) => number.as_str(),
+            _ => "",
+        };
+        // Only generate a constant text formula for ASCII integers. Never interpolate
+        // arbitrary input. Excel limits each formula string literal to 255 characters.
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        if digits.len() >= 12 && text.len() <= EXCEL_TEXT_LITERAL_LIMIT && digits.bytes().all(|b| b.is_ascii_digit()) {
+            out.push_str("\"=\"\"");
+            out.push_str(text);
+            out.push_str("\"\"\"");
+            return;
+        }
+    }
     if value.is_null() {
         // 配置了 NULL 字面量时，NULL 写成该字面量；空字符串仍然写成 `""`。
         // 两者不再互相冒充，导出→导入才能无损往返。
@@ -297,7 +334,7 @@ fn push_csv_value_formatted(out: &mut String, value: &Value, format: &CsvTextFor
             return;
         }
     }
-    if format.quote_mode == CsvQuoteMode::All {
+    if format.quote_mode.quotes_all() {
         if value.is_null() && !quote_null {
             return;
         }
@@ -642,6 +679,47 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn excel_integer_mode_is_opt_in_and_matches_streaming_output() {
+        let row = vec![json!(1234567890123456789_i64), json!("001234567890"), json!("-123456789012"), Value::Null];
+        let columns = vec!["123456789012".to_string(), "code".into(), "negative".into(), "missing".into()];
+        for (wire, header) in [
+            ("allExcel", r#""123456789012","code","negative","missing""#),
+            ("necessaryExcel", "123456789012,code,negative,missing"),
+        ] {
+            let mode: CsvQuoteMode = serde_json::from_value(json!(wire)).unwrap();
+            let expected = r#""=""1234567890123456789""","=""001234567890""","=""-123456789012""",\N"#;
+            let mut streamed = String::new();
+            super::push_table_csv_row_with_options(&mut streamed, &row, mode, Some("\\N"));
+            assert_eq!(streamed, expected);
+            assert_eq!(
+                format_csv_with_options(&columns, std::slice::from_ref(&row), mode, Some("\\N")),
+                format!("{header}\n{expected}")
+            );
+        }
+        assert_eq!(format_csv(&["id".into()], &[vec![row[0].clone()]]), "\"id\"\n\"1234567890123456789\"");
+    }
+
+    #[test]
+    fn excel_mode_never_interpolates_arbitrary_text_into_formulas() {
+        for text in [
+            "12345678901",
+            "123456789012.0",
+            "123456789012e3",
+            "123456789012\"&1",
+            "=123456789012",
+            "-123456789012+1",
+            "123456789012\n",
+            &"1".repeat(256),
+        ] {
+            let rows = [vec![json!(text)]];
+            assert_eq!(
+                format_csv_with_quote_mode(&["id".into()], &rows, CsvQuoteMode::AllExcel),
+                format_csv(&["id".into()], &rows)
+            );
+        }
+    }
+
+    #[test]
     fn formats_csv_with_header_and_escaped_values() {
         let out = format_csv(&["id".to_string(), "name".to_string()], &[vec![json!(1), json!("Ada \"Lovelace\"")]]);
         assert_eq!(out, "\"id\",\"name\"\n\"1\",\"Ada \"\"Lovelace\"\"\"");
@@ -709,10 +787,7 @@ mod tests {
     fn semicolon_delimiter_separates_and_quotes_only_delimiter_occurrences() {
         let out = super::format_csv_with_format(
             &["id".to_string(), "comma".to_string(), "semi".to_string()],
-            &[
-                vec![json!(1), json!("a,b"), json!("x;y")],
-                vec![json!(2), json!("line 1\n\"line 2\""), json!("plain")],
-            ],
+            &[vec![json!(1), json!("a,b"), json!("x;y")], vec![json!(2), json!("line 1\n\"line 2\""), json!("plain")]],
             super::CsvTextFormat { quote_mode: CsvQuoteMode::Necessary, delimiter: ';', ..Default::default() },
         );
         // 逗号不再触发引号（它不再是分隔符）；分号/引号/换行仍按需加引号。
@@ -750,7 +825,12 @@ mod tests {
         let out = super::format_csv_with_format(
             &["id".to_string(), "name".to_string()],
             &[vec![json!(1), json!("O'Brien"), json!("plain")]],
-            super::CsvTextFormat { quote_mode: CsvQuoteMode::All, delimiter: ',', quote_char: '\'', ..Default::default() },
+            super::CsvTextFormat {
+                quote_mode: CsvQuoteMode::All,
+                delimiter: ',',
+                quote_char: '\'',
+                ..Default::default()
+            },
         );
         // 引号字符换成 ' 后：包裹用它、内部出现时翻倍；默认的 " 退化为普通字符。
         assert_eq!(out, "'id','name'\n'1','O''Brien','plain'");
@@ -761,7 +841,12 @@ mod tests {
         let out = super::format_csv_with_format(
             &["id".to_string(), "note".to_string()],
             &[vec![json!(7), json!("it's a, \"test\"")]],
-            super::CsvTextFormat { quote_mode: CsvQuoteMode::Necessary, delimiter: ',', quote_char: '\'', ..Default::default() },
+            super::CsvTextFormat {
+                quote_mode: CsvQuoteMode::Necessary,
+                delimiter: ',',
+                quote_char: '\'',
+                ..Default::default()
+            },
         );
         // `'` 触发引号（自定义引号字符）、`,` 触发（分隔符）；`"` 不再触发。
         assert_eq!(out, "id,note\n7,'it''s a, \"test\"'");
