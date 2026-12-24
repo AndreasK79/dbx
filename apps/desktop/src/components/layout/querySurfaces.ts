@@ -16,6 +16,7 @@ export interface StatementRange {
 
 export interface QueryEditorSurfaceHandle {
   focusSqlEditor(): boolean;
+  focusDataGrid?(): boolean;
   focusSearch(target?: Element | null): boolean;
   /** Move focus into the tab's query editor (e.g. after a shortcut-driven
    *  database selection); false when the surface has no editor. */
@@ -135,7 +136,7 @@ export interface ContentAreaSurfaceEmits {
   focusStatement: [tabId: string, range: StatementRange | null];
   focusErrorOffset: [tabId: string, offset: number];
   openSettings: [initialTab?: string, initialSection?: string];
-  openConnectionSettings: [connectionId: string, initialTab: "advanced"];
+  openConnectionSettings: [connectionId: string, initialTab: "advanced" | "parameters"];
   toggleZenMode: [];
   toggleResultsPane: [];
 }

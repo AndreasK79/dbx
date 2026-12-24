@@ -16,6 +16,7 @@ const props = withDefaults(
     /** Card-only: swap the destructive palette for an amber warning (nothing written, not a failure). */
     tone?: "error" | "warning";
     title?: string;
+    hint?: { title: string; message: string };
     dismissible?: boolean;
     copyMode?: "icon" | "label";
   }>(),
@@ -95,9 +96,9 @@ async function copy() {
     <button v-if="dismissible" type="button" class="shrink-0 hover:underline" @click.stop="emit('dismiss')">{{ t("grid.dismiss") }}</button>
   </div>
 
-  <!-- centered: 居中占满。首行错误红色突出，其余报告进等宽面板（可读、可选择、可滚动） -->
-  <div v-else class="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6 py-4">
-    <TriangleAlert class="h-8 w-8 shrink-0 text-destructive/50" aria-hidden="true" />
+  <!-- centered: 居中占满。首行错误红色突出，其余报告进等宽面板（可读、可选择、可滚动）；带 hint 时收紧留白并把提示行附在报告下方 -->
+  <div v-else class="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-6" :class="hint ? 'py-2' : 'py-4'">
+    <TriangleAlert v-if="!hint" class="h-8 w-8 shrink-0 text-destructive/50" aria-hidden="true" />
     <!--
       The detail panel is now the only scroll surface: the outer wrapper keeps
       flex-1 min-h-0 with no overflow of its own, and the panel's flex-1
@@ -108,7 +109,10 @@ async function copy() {
       remove either.
     -->
     <div class="min-h-0 min-w-0 w-full max-w-3xl flex flex-col gap-2">
-      <div data-native-clipboard class="text-left text-sm font-medium text-destructive whitespace-pre-wrap break-words select-text">{{ headline }}</div>
+      <div data-native-clipboard class="flex items-center gap-1 text-left text-sm font-medium text-destructive whitespace-pre-wrap break-words select-text">
+        <TriangleAlert v-if="hint" class="size-4 shrink-0" aria-hidden="true" />
+        {{ headline }}
+      </div>
       <div
         v-if="reportBody"
         data-native-clipboard
@@ -119,6 +123,9 @@ async function copy() {
         {{ reportBody }}
       </div>
     </div>
+    <p v-if="hint" data-native-clipboard class="max-h-[38%] max-w-3xl shrink-0 overflow-y-auto text-left text-xs leading-relaxed select-text text-muted-foreground">
+      <strong class="font-medium text-foreground">{{ hint.title }}</strong> · {{ hint.message }}
+    </p>
     <div class="shrink-0 flex flex-wrap items-center justify-center gap-2 text-foreground">
       <Button variant="outline" size="sm" class="h-7 gap-1.5 px-2 text-xs" @click.stop="copy">
         <Copy class="h-3.5 w-3.5" />

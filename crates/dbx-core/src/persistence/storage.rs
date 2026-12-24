@@ -54,7 +54,7 @@ use crate::persistence::task_history::{
     TransferRunMode, TransferRunOwnershipPolicy, TransferRunTargetTableNameCase,
 };
 use crate::prompt_template::PromptTemplate;
-use crate::saved_sql::{SavedSqlFile, SavedSqlFolder, SavedSqlLibrary};
+use crate::saved_sql::{SavedSqlFile, SavedSqlFolder, SavedSqlLibrary, SavedSqlTargetUpdate};
 
 #[path = "credential_reset.rs"]
 mod credential_reset;
@@ -147,8 +147,11 @@ const APP_STATE_AI_GLOBAL_INSTRUCTIONS_KEY: &str = "ai_global_custom_instruction
 const APP_STATE_AI_CHAT_SELECTION_KEY: &str = "ai_chat_selection_v1";
 // Keep the existing key so previously persisted publish records remain readable.
 const MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX: &str = "mqtt.sent_history.";
+const MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX: &str = "mqtt.message_retention.";
 #[cfg(feature = "mq-admin")]
-const MQTT_MESSAGE_HISTORY_MAX_MESSAGES: usize = 200;
+const MQTT_MESSAGE_RETENTION_MAX_MINUTES: u32 = 10_080;
+#[cfg(feature = "mq-admin")]
+pub const MQTT_MESSAGE_HISTORY_MAX_MESSAGES: usize = 1000;
 #[cfg(feature = "mq-admin")]
 const MQTT_MESSAGE_HISTORY_MAX_BYTES: usize = 8 * 1024 * 1024;
 
@@ -164,6 +167,56 @@ fn mqtt_history_message_identity(message: &MqttMessage) -> (String, String, Opti
         message.received_at_ms,
     )
 }
+
+#[cfg(feature = "mq-admin")]
+fn read_mqtt_state<T: serde::de::DeserializeOwned + Default>(conn: &Connection, key: &str) -> Result<T, String> {
+    let bytes: Option<Vec<u8>> = conn
+        .query_row("SELECT value FROM state_store WHERE key = ?1", [key], |row| row.get(0))
+        .optional()
+        .map_err(|error| error.to_string())?;
+    bytes
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+#[cfg(feature = "mq-admin")]
+fn write_mqtt_state(conn: &Connection, key: &str, bytes: &[u8]) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO state_store (key, value, content_type, version, payload) \
+         VALUES (?1, ?2, 'application/json', 1, x'') \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, content_type = excluded.content_type, \
+         version = version + 1, payload = excluded.payload",
+        params![key, bytes],
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+#[cfg(feature = "mq-admin")]
+fn mqtt_retention_cutoff_ms(minutes: u32) -> u64 {
+    if minutes == 0 {
+        return 0;
+    }
+    (unix_timestamp_millis() as u64).saturating_sub(u64::from(minutes) * 60_000)
+}
+
+#[cfg(feature = "mq-admin")]
+fn prune_mqtt_history(
+    conn: &Connection,
+    key: &str,
+    messages: &mut Vec<MqttMessage>,
+    cutoff_ms: u64,
+) -> Result<(), String> {
+    let count = messages.len();
+    messages.retain(|message| message.received_at_ms >= cutoff_ms);
+    if messages.len() != count {
+        let bytes = serde_json::to_vec(messages).map_err(|error| error.to_string())?;
+        write_mqtt_state(conn, key, &bytes)?;
+    }
+    Ok(())
+}
+
 const SNIPPET_SYNC_IDS_KEY: &str = "snippet_sync_ids";
 const SNIPPET_PENDING_CLEANUPS_KEY: &str = "snippet_pending_legacy_cleanups";
 const USER_DATA_TABLES: &[&str] = &[
@@ -8305,7 +8358,12 @@ impl Storage {
                 tx.execute("DELETE FROM connection_secrets WHERE connection_id = ?1", [id])
                     .map_err(|e| e.to_string())?;
                 let mqtt_history_key = format!("{MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX}{id}");
-                tx.execute("DELETE FROM state_store WHERE key = ?1", [mqtt_history_key]).map_err(|e| e.to_string())?;
+                let mqtt_retention_key = format!("{MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX}{id}");
+                tx.execute(
+                    "DELETE FROM state_store WHERE key IN (?1, ?2)",
+                    params![mqtt_history_key, mqtt_retention_key],
+                )
+                .map_err(|e| e.to_string())?;
             }
             tx.commit().map_err(|e| e.to_string())
         })
@@ -8420,7 +8478,12 @@ impl Storage {
                 tx.execute("DELETE FROM connection_secrets WHERE connection_id = ?1", [&connection_id])
                     .map_err(|e| e.to_string())?;
                 let mqtt_history_key = format!("{MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX}{connection_id}");
-                tx.execute("DELETE FROM state_store WHERE key = ?1", [mqtt_history_key]).map_err(|e| e.to_string())?;
+                let mqtt_retention_key = format!("{MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX}{connection_id}");
+                tx.execute(
+                    "DELETE FROM state_store WHERE key IN (?1, ?2)",
+                    params![mqtt_history_key, mqtt_retention_key],
+                )
+                .map_err(|e| e.to_string())?;
             }
             tx.commit().map_err(|e| e.to_string())?;
             Ok(removed)
@@ -8573,24 +8636,20 @@ impl Storage {
             return Ok(());
         }
         let key = format!("{MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX}{connection_id}");
+        let retention_key = format!("{MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX}{connection_id}");
         let incoming_messages = incoming_messages.to_vec();
         self.with_conn(move |conn| {
             let tx =
                 conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|error| error.to_string())?;
-            let current: Option<Vec<u8>> = tx
-                .query_row("SELECT value FROM state_store WHERE key = ?1", [&key], |row| row.get(0))
-                .optional()
-                .map_err(|error| error.to_string())?;
-            let mut stored_messages: Vec<MqttMessage> = current
-                .map(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
-                .transpose()?
-                .unwrap_or_default();
+            let cutoff_ms = mqtt_retention_cutoff_ms(read_mqtt_state(&tx, &retention_key)?);
+            let mut stored_messages: Vec<MqttMessage> = read_mqtt_state(&tx, &key)?;
+            prune_mqtt_history(&tx, &key, &mut stored_messages, cutoff_ms)?;
             let mut message_counts = HashMap::<(String, String, Option<String>, u8, bool, bool, u64), usize>::new();
             for message in &stored_messages {
                 *message_counts.entry(mqtt_history_message_identity(message)).or_default() += 1;
             }
             let mut changed = false;
-            for message in incoming_messages {
+            for message in incoming_messages.into_iter().filter(|message| message.received_at_ms >= cutoff_ms) {
                 let identity = mqtt_history_message_identity(&message);
                 if skip_existing {
                     if let Some(count) = message_counts.get_mut(&identity) {
@@ -8613,43 +8672,84 @@ impl Storage {
                 stored_messages.drain(..stored_messages.len() - MQTT_MESSAGE_HISTORY_MAX_MESSAGES);
             }
 
-            let bytes = loop {
-                let bytes = serde_json::to_vec(&stored_messages).map_err(|error| error.to_string())?;
-                if bytes.len() <= MQTT_MESSAGE_HISTORY_MAX_BYTES {
-                    break bytes;
+            let mut bytes = serde_json::to_vec(&stored_messages).map_err(|error| error.to_string())?;
+            if bytes.len() > MQTT_MESSAGE_HISTORY_MAX_BYTES {
+                // Find the suffix that fits without reserializing the whole history for every dropped message.
+                let mut first = 0;
+                let mut size = bytes.len();
+                while size > MQTT_MESSAGE_HISTORY_MAX_BYTES && first + 1 < stored_messages.len() {
+                    let dropped = serde_json::to_vec(&stored_messages[first]).map_err(|error| error.to_string())?;
+                    size -= dropped.len() + 1; // The JSON object and its separator.
+                    first += 1;
                 }
-                if stored_messages.len() <= 1 {
-                    // Keep the previous history if one message alone is too large.
-                    tx.commit().map_err(|error| error.to_string())?;
-                    return Ok(());
+                if size > MQTT_MESSAGE_HISTORY_MAX_BYTES {
+                    // Keep the previous history if the newest message alone is too large.
+                    return tx.commit().map_err(|error| error.to_string());
                 }
-                stored_messages.remove(0);
-            };
-            tx.execute(
-                "INSERT INTO state_store (key, value, content_type, version, payload) \
-                 VALUES (?1, ?2, 'application/json', 1, x'') \
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, content_type = excluded.content_type, \
-                 version = version + 1, payload = excluded.payload",
-                params![key, bytes],
-            )
-            .map_err(|error| error.to_string())?;
+                bytes = serde_json::to_vec(&stored_messages[first..]).map_err(|error| error.to_string())?;
+            }
+            write_mqtt_state(&tx, &key, &bytes)?;
             tx.commit().map_err(|error| error.to_string())
         })
         .await
     }
 
-    /// Load the bounded MQTT message history for one connection.
+    #[cfg(feature = "mq-admin")]
+    pub async fn mqtt_message_retention_minutes(&self, connection_id: &str) -> Result<u32, String> {
+        let key = format!("{MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX}{connection_id}");
+        self.with_conn(move |conn| read_mqtt_state(conn, &key)).await
+    }
+
+    #[cfg(feature = "mq-admin")]
+    pub async fn mqtt_message_history_cutoff_ms(&self, connection_id: &str) -> Result<u64, String> {
+        self.mqtt_message_retention_minutes(connection_id).await.map(mqtt_retention_cutoff_ms)
+    }
+
+    /// Save the limit and discard expired history in the same transaction.
+    /// Return the cutoff so the caller can prune its live buffer under the same history lock.
+    #[cfg(feature = "mq-admin")]
+    pub async fn set_mqtt_message_retention_minutes(&self, connection_id: &str, minutes: u32) -> Result<u64, String> {
+        if minutes > MQTT_MESSAGE_RETENTION_MAX_MINUTES {
+            return Err(format!("MQTT message retention must be 0–{MQTT_MESSAGE_RETENTION_MAX_MINUTES} minutes"));
+        }
+        let history_key = format!("{MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX}{connection_id}");
+        let retention_key = format!("{MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX}{connection_id}");
+        self.with_conn(move |conn| {
+            let tx =
+                conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|error| error.to_string())?;
+            let previous_minutes = read_mqtt_state(&tx, &retention_key)?;
+            // Extending the window must not restore records that already expired under the old setting.
+            let cutoff_ms = mqtt_retention_cutoff_ms(previous_minutes).max(mqtt_retention_cutoff_ms(minutes));
+            if cutoff_ms > 0 {
+                let mut messages = read_mqtt_state(&tx, &history_key)?;
+                prune_mqtt_history(&tx, &history_key, &mut messages, cutoff_ms)?;
+            }
+            let bytes = serde_json::to_vec(&minutes).map_err(|error| error.to_string())?;
+            write_mqtt_state(&tx, &retention_key, &bytes)?;
+            tx.commit().map_err(|error| error.to_string())?;
+            Ok(cutoff_ms)
+        })
+        .await
+    }
+
+    /// Load the bounded MQTT message history and remove any expired records.
     #[cfg(feature = "mq-admin")]
     pub async fn load_mqtt_message_history(&self, connection_id: &str) -> Result<Vec<MqttMessage>, String> {
         let key = format!("{MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX}{connection_id}");
-        let Some((bytes, _)) = self.load_state(&key).await? else {
-            return Ok(Vec::new());
-        };
-        let mut messages: Vec<MqttMessage> = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        if messages.len() > MQTT_MESSAGE_HISTORY_MAX_MESSAGES {
-            messages.drain(..messages.len() - MQTT_MESSAGE_HISTORY_MAX_MESSAGES);
-        }
-        Ok(messages)
+        let retention_key = format!("{MQTT_MESSAGE_RETENTION_STATE_KEY_PREFIX}{connection_id}");
+        self.with_conn(move |conn| {
+            let tx =
+                conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|error| error.to_string())?;
+            let cutoff_ms = mqtt_retention_cutoff_ms(read_mqtt_state(&tx, &retention_key)?);
+            let mut messages = read_mqtt_state(&tx, &key)?;
+            prune_mqtt_history(&tx, &key, &mut messages, cutoff_ms)?;
+            tx.commit().map_err(|error| error.to_string())?;
+            if messages.len() > MQTT_MESSAGE_HISTORY_MAX_MESSAGES {
+                messages.drain(..messages.len() - MQTT_MESSAGE_HISTORY_MAX_MESSAGES);
+            }
+            Ok(messages)
+        })
+        .await
     }
 
     /// Remove MQTT message history when the user clears the console messages.
@@ -9566,6 +9666,47 @@ impl Storage {
             )
             .map(|_| ())
             .map_err(|e| e.to_string())
+        })
+        .await
+    }
+
+    /// One transaction and one prepared statement per selection. A row failure
+    /// belongs to its input index. Never acknowledge a rolled-back transaction.
+    pub async fn update_saved_sql_targets(
+        &self,
+        updates: Vec<SavedSqlTargetUpdate>,
+    ) -> Result<Vec<Option<String>>, String> {
+        self.with_conn(move |conn| {
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let mut statement = tx
+                .prepare(
+                    "UPDATE saved_sql_files SET connection_id = ?2, folder_id = ?3, database_name = ?4, \
+                     catalog_name = ?5, schema_name = ?6, order_index = ?7, updated_at = ?8 \
+                     WHERE id = ?1 AND is_default_query = 0",
+                )
+                .map_err(|e| e.to_string())?;
+            let mut errors = Vec::with_capacity(updates.len());
+            for update in updates {
+                let result = statement.execute(params![
+                    update.id,
+                    update.connection_id,
+                    update.folder_id,
+                    update.database,
+                    update.catalog,
+                    update.schema,
+                    update.order_index,
+                    update.updated_at,
+                ]);
+                errors.push(match result {
+                    Ok(1) => None,
+                    Ok(_) => Some("Saved SQL file no longer exists or is a default query".to_string()),
+                    Err(error) if tx.is_autocommit() => return Err(error.to_string()),
+                    Err(error) => Some(error.to_string()),
+                });
+            }
+            drop(statement);
+            tx.commit().map_err(|e| e.to_string())?;
+            Ok(errors)
         })
         .await
     }
@@ -11426,8 +11567,10 @@ mod tests {
         ConnectionConfig, DatabaseConnectionInfo, DatabaseType, HttpTunnelConfig, OracleConnectVariant,
         SshTunnelConfig, TransportLayerConfig,
     };
+    #[cfg(feature = "mq-admin")]
+    use crate::mqtt::types::{MqttMessage, MqttMessageDirection};
     use crate::persistence::secret_codec::{managed_key_path, SecretCodec, SecretKeyPolicy};
-    use crate::saved_sql::{SavedSqlFile, SavedSqlFolder, SavedSqlLibrary};
+    use crate::saved_sql::{SavedSqlFile, SavedSqlFolder, SavedSqlLibrary, SavedSqlTargetUpdate};
     use rusqlite::{Connection, TransactionBehavior};
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11586,8 +11729,6 @@ mod tests {
     #[cfg(feature = "mq-admin")]
     #[tokio::test]
     async fn mqtt_history_reconciliation_recovers_sent_message_after_initial_append_failure() {
-        use crate::mqtt::types::{MqttMessage, MqttMessageDirection};
-
         let directory = tempfile::tempdir().unwrap();
         let storage = crate::persistence::test_storage::open(&directory.path().join("storage.db")).await.unwrap();
         storage
@@ -11627,6 +11768,79 @@ mod tests {
         let history = storage.load_mqtt_message_history("retry").await.unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(super::mqtt_history_message_identity(&history[0]), super::mqtt_history_message_identity(&message));
+    }
+
+    #[cfg(feature = "mq-admin")]
+    fn mqtt_history_test_message(received_at_ms: u64) -> MqttMessage {
+        MqttMessage {
+            topic: "devices/status".to_string(),
+            payload_base64: "b2s=".to_string(),
+            payload_text: Some("ok".to_string()),
+            qos: 0,
+            retain: false,
+            received_at_ms,
+            direction: MqttMessageDirection::Received,
+        }
+    }
+
+    #[cfg(feature = "mq-admin")]
+    #[tokio::test]
+    async fn mqtt_history_retention_is_persisted_per_connection_and_drops_expired_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("storage.db");
+        let storage = crate::persistence::test_storage::open(&path).await.unwrap();
+        let now = super::unix_timestamp_millis() as u64;
+        let old = mqtt_history_test_message(now - 120_000);
+        let recent = mqtt_history_test_message(now);
+        let snapshot = [old.clone(), recent.clone()];
+        for id in ["limited", "unlimited"] {
+            storage.reconcile_mqtt_message_history(id, &snapshot).await.unwrap();
+        }
+        assert_eq!(storage.mqtt_message_retention_minutes("limited").await.unwrap(), 0);
+        assert!(storage.set_mqtt_message_retention_minutes("limited", 10_081).await.is_err());
+        storage.set_mqtt_message_retention_minutes("limited", 1).await.unwrap();
+        drop(storage);
+
+        let storage = crate::persistence::test_storage::open(&path).await.unwrap();
+        assert_eq!(storage.mqtt_message_retention_minutes("limited").await.unwrap(), 1);
+        assert_eq!(storage.load_mqtt_message_history("unlimited").await.unwrap().len(), 2);
+        storage.reconcile_mqtt_message_history("limited", &snapshot).await.unwrap();
+        let history = storage.load_mqtt_message_history("limited").await.unwrap();
+        assert_eq!(history.iter().map(|msg| msg.received_at_ms).collect::<Vec<_>>(), [now]);
+
+        // Simulate a previously stored row aging out while the console was closed.
+        let key = format!("{}limited", super::MQTT_MESSAGE_HISTORY_STATE_KEY_PREFIX);
+        storage.save_state(&key, &serde_json::to_vec(&snapshot).unwrap(), "application/json").await.unwrap();
+        storage.set_mqtt_message_retention_minutes("limited", 0).await.unwrap();
+        let history = storage.load_mqtt_message_history("limited").await.unwrap();
+        assert_eq!(history.iter().map(|msg| msg.received_at_ms).collect::<Vec<_>>(), [now]);
+        storage.clear_mqtt_message_history("limited").await.unwrap();
+        assert!(storage.load_mqtt_message_history("limited").await.unwrap().is_empty());
+    }
+
+    #[cfg(feature = "mq-admin")]
+    #[tokio::test]
+    async fn mqtt_history_caps_count_and_serialized_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = crate::persistence::test_storage::open(&directory.path().join("storage.db")).await.unwrap();
+        let limit = super::MQTT_MESSAGE_HISTORY_MAX_MESSAGES as u64;
+        let messages = (0..=limit).map(mqtt_history_test_message).collect::<Vec<_>>();
+        storage.reconcile_mqtt_message_history("count", &messages).await.unwrap();
+        let history = storage.load_mqtt_message_history("count").await.unwrap();
+        assert_eq!(history.len(), limit as usize);
+        assert_eq!(history.first().unwrap().received_at_ms, 1);
+        assert_eq!(history.last().unwrap().received_at_ms, limit);
+
+        let messages = (0..3)
+            .map(|time| MqttMessage {
+                payload_text: Some("x".repeat(super::MQTT_MESSAGE_HISTORY_MAX_BYTES / 3)),
+                ..mqtt_history_test_message(time)
+            })
+            .collect::<Vec<_>>();
+        storage.reconcile_mqtt_message_history("size", &messages).await.unwrap();
+        let history = storage.load_mqtt_message_history("size").await.unwrap();
+        assert_eq!(history.iter().map(|msg| msg.received_at_ms).collect::<Vec<_>>(), [1, 2]);
+        assert!(serde_json::to_vec(&history).unwrap().len() <= super::MQTT_MESSAGE_HISTORY_MAX_BYTES);
     }
 
     #[tokio::test]
@@ -14303,6 +14517,7 @@ mod tests {
             write_timeout_secs: 0,
             idle_timeout_secs: 600,
             manual_transaction_timeout_secs: 300,
+            mysql_connection_limit: 0,
             idle_disconnect_secs: 0,
             keepalive_interval_secs: crate::models::connection::default_keepalive_interval_secs(),
             ssl: false,
@@ -14389,6 +14604,7 @@ mod tests {
             write_timeout_secs: 0,
             idle_timeout_secs: 600,
             manual_transaction_timeout_secs: 300,
+            mysql_connection_limit: 0,
             idle_disconnect_secs: 0,
             keepalive_interval_secs: crate::models::connection::default_keepalive_interval_secs(),
             ssl: false,
@@ -17094,6 +17310,74 @@ mod tests {
         assert_eq!(loaded.name, "renamed.sql");
         assert_eq!(loaded.open_count, 1);
         assert_eq!(loaded.sql, "SELECT 1;");
+    }
+
+    #[tokio::test]
+    async fn saved_sql_batch_targets_preserve_content_and_report_each_failure() {
+        let path = temp_db_path("saved-sql-batch-targets");
+        let storage = crate::persistence::test_storage::open(&path).await.unwrap();
+        for id in ["first", "blocked", "default", "last"] {
+            storage
+                .save_saved_sql_file(&SavedSqlFile {
+                    id: id.into(),
+                    is_default_query: id == "default",
+                    connection_id: "old".into(),
+                    folder_id: None,
+                    name: format!("{id}.sql"),
+                    database: "db".into(),
+                    catalog: None,
+                    schema: Some("original".into()),
+                    sql: "SELECT 1;".into(),
+                    sql_loaded: true,
+                    order_index: 0,
+                    open_count: 7,
+                    opened_at: None,
+                    created_at: "created".into(),
+                    updated_at: "updated".into(),
+                })
+                .await
+                .unwrap();
+        }
+        storage
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER block_target BEFORE UPDATE ON saved_sql_files WHEN OLD.id = 'blocked' \
+                 BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+                )
+                .map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap();
+        let change = |id: &str| SavedSqlTargetUpdate {
+            id: id.into(),
+            connection_id: "new".into(),
+            folder_id: Some("folder".into()),
+            database: "dest".into(),
+            catalog: Some("catalog".into()),
+            schema: None,
+            order_index: 3,
+            updated_at: "changed".into(),
+        };
+        let updates = ["first", "missing", "blocked", "default", "last"].map(change);
+        let errors = storage.update_saved_sql_targets(updates.into()).await.unwrap();
+        assert_eq!(errors.iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, true, true, false]);
+        assert!(storage.load_saved_sql_file("missing").await.unwrap().is_none());
+        for id in ["blocked", "default"] {
+            assert_eq!(storage.load_saved_sql_file(id).await.unwrap().unwrap().connection_id, "old");
+        }
+        for id in ["first", "last"] {
+            let file = storage.load_saved_sql_file(id).await.unwrap().unwrap();
+            assert_eq!(file.sql, "SELECT 1;");
+            assert_eq!(file.name, format!("{id}.sql"));
+            assert_eq!(file.open_count, 7);
+            assert_eq!(file.connection_id, "new");
+            assert_eq!(file.folder_id.as_deref(), Some("folder"));
+            assert_eq!(file.database, "dest");
+            assert_eq!(file.catalog.as_deref(), Some("catalog"));
+            assert_eq!(file.schema, None);
+            assert_eq!(file.order_index, 3);
+            assert_eq!(file.updated_at, "changed");
+        }
     }
 
     #[tokio::test]

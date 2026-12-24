@@ -72,6 +72,7 @@ export type ShortcutActionId =
   | "openPluginCenter"
   | "closeTab"
   | "reopenClosedTab"
+  | "openRecentTabs"
   | "openRecentTables"
   | "closeOtherTabs"
   | "closeAllTabs"
@@ -630,6 +631,12 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     labelKey: "settings.shortcutReopenClosedTab",
     scope: "global",
     defaultShortcut: "Shift+Mod+T",
+  },
+  {
+    id: "openRecentTabs",
+    labelKey: "tabs.recentTabsTitle",
+    scope: "global",
+    defaultShortcut: "",
   },
   {
     id: "openRecentTables",
