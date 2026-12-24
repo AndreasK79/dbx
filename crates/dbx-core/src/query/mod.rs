@@ -14889,6 +14889,7 @@ done
             None,
             DbOperationBudget::with_defaults(),
             None,
+            None,
         )
         .await
         .expect("empty schema executes via pool statement without SET search_path");
@@ -14904,6 +14905,7 @@ done
             None,
             DbOperationBudget::with_defaults(),
             None,
+            None,
         )
         .await
         .expect("missing schema executes via pool statement without SET search_path");
@@ -14915,6 +14917,7 @@ done
             Some(""),
             std::time::Instant::now(),
             DbOperationBudget::with_defaults(),
+            None,
             None,
         )
         .await
@@ -14956,6 +14959,7 @@ done
             None,
             DbOperationBudget::with_defaults(),
             None,
+            None,
         )
         .await
         .expect("quoted whitespace schema sets and resets search_path in normal query");
@@ -14981,6 +14985,7 @@ done
             None,
             DbOperationBudget::with_defaults(),
             None,
+            None,
         )
         .await
         .expect("quoted whitespace schema sets LOCAL search_path in read-only transaction");
@@ -14998,6 +15003,7 @@ done
             Some(" "),
             std::time::Instant::now(),
             DbOperationBudget::with_defaults(),
+            None,
             None,
         )
         .await
