@@ -207,6 +207,7 @@ export const saveSavedSqlFile = forward("saveSavedSqlFile");
 export const updateSavedSqlTargets = forward("updateSavedSqlTargets");
 export const saveDefaultQueryContent = forward("saveDefaultQueryContent");
 export const deleteSavedSqlFile = forward("deleteSavedSqlFile");
+export const restoreSavedSqlFileLocation = forward("restoreSavedSqlFileLocation");
 export const savedSqlStorageDir = forward("savedSqlStorageDir");
 export const openSavedSqlStorageDir = forward("openSavedSqlStorageDir");
 export const revealPathInFileManager = forward("revealPathInFileManager");
@@ -230,6 +231,7 @@ export const getSqlServerCompletionContext = forward("getSqlServerCompletionCont
 export const listDorisCatalogs = forward("listDorisCatalogs");
 export const listDorisCatalogDatabases = forward("listDorisCatalogDatabases");
 export const listSqlServerLinkedServers = forward("listSqlServerLinkedServers");
+export const listSqlServerSidebarDatabases = forward("listSqlServerSidebarDatabases");
 export const listSqlServerLinkedServerCatalogs = forward("listSqlServerLinkedServerCatalogs");
 export const listSqlServerLinkedServerSchemas = forward("listSqlServerLinkedServerSchemas");
 export const listSqlServerLinkedServerTables = forward("listSqlServerLinkedServerTables");
@@ -657,6 +659,7 @@ export const sortTablesByFkDependency = forward("sortTablesByFkDependency");
 
 // Table File Import
 export const previewTableImportFile = forward("previewTableImportFile");
+export const previewTableImportWriteSql = forward("previewTableImportWriteSql");
 export const previewTableImportCreateSql = forward("previewTableImportCreateSql");
 export const importTableFile = forward("importTableFile");
 export const cancelTableImport = forward("cancelTableImport");
@@ -1286,6 +1289,7 @@ export type {
   TableImportParseOptions,
   TableImportCreateTablePreviewRequest,
   TableImportPreviewRequest,
+  TableImportSqlPreviewRequest,
   TableImportPreview,
   TableImportPreparedSource,
   TableImportRequest,

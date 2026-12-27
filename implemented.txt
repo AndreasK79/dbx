@@ -1,0 +1,80 @@
+# Implemented:
+
+-- 14: 1. Configurable keybinding for "Convert to delimited text"
+-- 22: 3. Bulk snippet delete
+--50: 10. Alphabetical column sort in transposed row view
+--53: 11. Dark-mode native dropdown fix
+--56: 12. Snippet filter in Settings
+-- 148: 35. Ctrl+Alt+Enter replaces all in the search-and-replace panels
+--100: 23. $0 final cursor position in snippets
+--104: 24. Add-snippet dialog from the editor's right-click menu
+-- 128: 30. Alt+1..5 copies a value from the first row of the current result
+--96: 22. Ctrl+Shift+C commits the transaction
+--42: 8. Enter-to-confirm in the delimited-list dialog
+--64: 14. Enter-to-execute in the SQL parameter dialog
+--213: 53. Shift+Delete / Ctrl+X can cut lines off the bottom of the editor
+--18: 2. VS Code snippets importer
+--30: 5. Snippets export
+-- 76: 17. SQL parameter dialog stays open when clicking outside it
+-- upstream implemented: 140: 33. Uncheck-all and show-only-filtered in the result grid's Columns dropdown
+-- upstream implemented: 60: 13. VS Code-style Ctrl+D word/occurrence selection in the SQL editor
+--66. Migration flow tolerates unreadable AI and tunnel rows, like connections
+--57. Windows-1252 as an import encoding (CSV/delimited, MongoDB, SQL files)
+--70. Whitespace-only import cells become NULL — UPSTREAMED (merged upstream as 3fc6e7e2b in v0.6.85)
+
+# PR'ed:
+
+26: 4. DBeaver-style FK drill-through
+176: 43. Back button for the FK drill-through
+15. Postgres foreign-server (remote links) browser -- https://github.com/t8y2/dbx/pull/10801
+
+# Implement in some way:
+
+88: 20. Double-Shift database object search
+108: 25. Double-Shift search opens the object definition, with a View button for data
+144: 34. Type filter and sidebar icon/color coding in the double-Shift object search
+60. Foreign-key JOIN completions leave the cursor after the inserted condition
+52. Snippets can leave the autocomplete; Ctrl+Alt+Space lists them on demand
+
+# TBD:
+
+46. GitHub login for the Copilot provider (OAuth device flow)
+27. GitHub Copilot as a first-class AI provider
+
+6. Index copy-SQL
+7. Foreign-key copy-SQL
+9. Constraints copy-SQL
+16. Enter-to-confirm and Escape-to-close in the danger confirmation dialogs
+18. F3 opens the database selector dropdown
+19. CSV export options dialog
+21. Focus moves to the query editor after picking a database with F3
+26. Unfilled SQL parameters send NULL
+31. Type coloring + real filtering in the structure editor's columns tab
+36. PostgreSQL errors keep their full report, and failed statements keep their notices
+37. Live PostgreSQL notice streaming while a statement runs, and a readable error report
+38. Query/edit errors can no longer finish silently
+48. Windows: migration lock contention must match ERROR_LOCK_VIOLATION, not only WouldBlock
+50. An aborted batch marks the failing statement in the editor
+54. CodeMirror's stock F3 no longer swallows a globally remapped F3
+55. Trigger search on PostgreSQL in the double-Shift object search
+56. ODBC connections (Sybase ASE & friends) as a native connection type
+58. ODBC listings survive an unmatched owner filter; SQL Anywhere events open editable; `proc` probe alias keyword fix
+59. SQL Anywhere event schedules: catalog-backed editing + safe body saves
+61. CSV export dialog remembers the last confirmed options
+62. "Did you mean" candidates in the autocomplete popup while typing
+63. SQL Anywhere procedures can read and write client files
+64. Shared MySQL/PostgreSQL pools give idle connections back to the server
+67. The toolbar database dropdown opens scrolled to the active database
+68. Inline AI completion (ghost text) in the SQL editor
+69. A keyboard shortcut opens the Plugin Center
+
+# Not important:
+
+120: 28. A fully typed table/column name outranks a colliding snippet trigger
+*** 124: 29. Enter runs the update dialog's primary action -- not relevant to make a PR
+136: 32. Hotfix build profile
+172: 42. Type-aware "strings" quoting — CSV export and copy extractors
+180: 44. Snippets rank below tables and columns
+184: 45. Snippet triggers with spaces or hyphens complete by their separator-free spelling
+192: 47. Typed filters keep qualified columns; late column metadata refreshes the open menu
+200: 49. A snippet hit no longer hides missing columns in a WHERE/SET filter

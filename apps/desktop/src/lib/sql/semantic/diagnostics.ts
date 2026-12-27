@@ -1,5 +1,5 @@
 import type { SqlCompletionColumn, SqlCompletionTable } from "@/lib/sql/sqlCompletion";
-import { getSqlCompletionContext, isOraclePseudoColumnName, isOracleSystemValueName, matchesOceanBaseCompletionCacheKey, oracleCompletionCacheKey } from "@/lib/sql/sqlCompletion";
+import { getSqlCompletionContext, isOraclePseudoColumnName, isOracleSystemValueName, matchesOceanBaseCompletionCacheKey, oracleCompletionCacheKey, postgresCompletionCacheKey, postgresCompletionSchema, postgresCompletionTableName } from "@/lib/sql/sqlCompletion";
 import { tokenizeSqlSemantic, tokenIsIdentifier } from "@/lib/sql/semantic/tokens";
 import { sqlQuickFixSuggestions } from "@/lib/sql/sqlQuickFixSuggestions";
 import { firstStatementStartingAfter, executableStatementRanges, keepsOracleStyleBlockTogether, type SqlTextRange } from "@/lib/sql/sqlStatementRanges";
@@ -332,7 +332,7 @@ export function buildSqlSemanticDiagnostics(analysis: SqlReferenceAnalysis, sche
 
   for (const table of tables) {
     if (isSqlVirtualTableReference(table, schema.databaseType)) continue;
-    if (!schema.missingTables?.has(tableReferenceKey(table))) continue;
+    if (!schema.missingTables?.has(tableReferenceKey(table, schema.databaseType))) continue;
     const tableQuickFixes = sqlQuickFixSuggestions(
       table.name,
       schema.tables.map((candidate) => candidate.name),
@@ -370,7 +370,7 @@ export function buildSqlSemanticDiagnostics(analysis: SqlReferenceAnalysis, sche
     if (!table) {
       if (!isMissingSqlServerJoinColumn(column, tables, schema, scope)) continue;
     } else {
-      if (schema.missingTables?.has(tableReferenceKey(table)) || (schema.databaseType === "sqlserver" && isSqlVirtualTableReference(table, schema.databaseType))) continue;
+      if (schema.missingTables?.has(tableReferenceKey(table, schema.databaseType)) || (schema.databaseType === "sqlserver" && isSqlVirtualTableReference(table, schema.databaseType))) continue;
       const columns = columnsForTable(table, schema);
       if (!columns) continue;
       quickFixCandidates = columns.map((item) => item.name);
@@ -462,7 +462,7 @@ function isMissingSqlServerJoinColumn(column: SqlColumnReference, tables: SqlTab
   if (sources.length < 2) return false;
   const name = normalizeName(column.name);
   return sources.every((table) => {
-    if (isSqlVirtualTableReference(table, schema.databaseType) || schema.missingTables?.has(tableReferenceKey(table))) return false;
+    if (isSqlVirtualTableReference(table, schema.databaseType) || schema.missingTables?.has(tableReferenceKey(table, schema.databaseType))) return false;
     const key = displayTableName(table);
     const columns = schema.columnsByTable.get(key) ?? schema.columnsByTable.get(normalizeName(key));
     return !!columns?.length && columns.every((item) => normalizeName(item.name) !== name);
@@ -820,9 +820,13 @@ function statementIndexAt(sql: string, offset: number): number {
 }
 
 export function oracleDiagnosticTableReference(table: SqlTableReference & { nameQuoted?: boolean; schemaQuoted?: boolean }, sql: string) {
+  return diagnosticTableReferenceWithQuotes(table, sql, "oracle");
+}
+
+export function diagnosticTableReferenceWithQuotes(table: SqlTableReference & { nameQuoted?: boolean; schemaQuoted?: boolean }, sql: string, dialect: "oracle" | "postgres") {
   if (table.nameQuoted !== undefined) return table;
   const range = sqlTextSpanToOffsetRange(sql, table.span);
-  const identifiers = range ? tokenizeSqlSemantic(sql.slice(range.from, range.to), "oracle").filter(tokenIsIdentifier) : [];
+  const identifiers = range ? tokenizeSqlSemantic(sql.slice(range.from, range.to), dialect).filter(tokenIsIdentifier) : [];
   return { ...table, nameQuoted: !!identifiers[table.schema ? 1 : 0]?.quote, schemaQuoted: !!table.schema && !!identifiers[0]?.quote };
 }
 
@@ -835,6 +839,20 @@ function columnsForTable(table: SqlTableReference & { nameQuoted?: boolean; sche
       table: table.name,
       schema: table.schema ?? undefined,
     }));
+  }
+  if (schema.databaseType === "postgres") {
+    const owner = postgresCompletionSchema(table, currentSchema);
+    const exact = columnsByTable.get(postgresCompletionCacheKey(table, currentSchema));
+    if (exact) return exact;
+    if (owner) {
+      const name = postgresCompletionTableName(table);
+      const scoped = columnsByTable.get(owner + "." + name);
+      if (scoped) return scoped;
+      const bare = columnsByTable.get(name);
+      return bare?.every((column) => !column.schema || column.schema === owner) ? bare : null;
+    }
+    // A global cache hit does not prove that the relation is visible on search_path.
+    return null;
   }
   if (schema.databaseType === "oracle") {
     const columns = columnsByTable.get(oracleCompletionCacheKey(table, currentSchema));
@@ -864,7 +882,12 @@ function rangesIntersect(left: SqlSemanticDiagnosticVisibleRange, right: SqlSema
   return left.from < right.to && right.from < left.to;
 }
 
-export function tableReferenceKey(table: Pick<SqlTableReference, "name" | "database" | "schema">): string {
+export function tableReferenceKey(table: Pick<SqlTableReference, "name" | "database" | "schema"> & { schemaQuoted?: boolean; nameQuoted?: boolean }, databaseType?: DatabaseType): string {
+  if (databaseType === "postgres") {
+    const schema = postgresCompletionSchema(table);
+    const name = postgresCompletionTableName(table);
+    return schema ? JSON.stringify([table.database ?? null, schema, name]) : name;
+  }
   return normalizeName(table.schema ? `${table.database ? `${table.database}.` : ""}${table.schema}.${table.name}` : table.name);
 }
 

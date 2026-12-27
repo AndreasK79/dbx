@@ -139,15 +139,19 @@ describe.each([false, true])("MySQL-compatible table completion before LIMIT (se
     const cached: SqlCompletionTable = { name: "archived_monthly_policy", type: "table" };
     const target: SqlCompletionTable = { name: "monthly_policy", type: "table" };
     store.lookupLocalCompletionTables.mockReturnValue([cached]);
-    store.refreshCompletionTables.mockImplementationOnce(async () => {
-      store.lookupLocalCompletionTables.mockReturnValue([target, cached]);
-      return [target, cached];
-    });
+    // Upstream's partial-popup refresh loads through the scoped listCompletionTables
+    // loader and hands the refreshed list to the already-open popup.
+    store.listCompletionTables.mockResolvedValueOnce([target, cached]);
 
     expect((await provide(false))?.options.map((option) => option.label)).toEqual([cached.name]);
-    await vi.advanceTimersByTimeAsync(1);
+    // The refresh rides the typing debounce (30 ms in this harness) instead of
+    // the fork's immediate refresh.
+    await vi.advanceTimersByTimeAsync(31);
     expect(startCompletion).toHaveBeenCalledExactlyOnceWith(currentView);
-    expect((await provide(false))?.options.map((option) => option.label)).toContain(target.name);
+    // CodeMirror's re-query after the popup refresh arrives as an explicit
+    // request inside the typed-activation window; the ready result then
+    // carries the freshly loaded match.
+    expect((await provide(true))?.options.map((option) => option.label)).toContain(target.name);
   });
 
   it("does not reopen a dismissed list when a queued table refresh runs", async () => {
@@ -1236,9 +1240,11 @@ describe("Oracle SQL column completion case-insensitivity and live refresh (#152
       true,
     );
     runtime.codeMirrorCompletionStatus = () => "active";
-    store.listCompletionTables.mockResolvedValue([{ name: "SYS_USER", schema: "YJ1235", type: "table" }]);
     let resolveRefresh!: (tables: SqlCompletionTable[]) => void;
-    store.refreshCompletionTables.mockImplementationOnce(
+    // The scoped listCompletionTables loader serves both the explicit search and
+    // upstream's debounced partial-popup refresh (the fork's old path went
+    // through refreshCompletionTables instead).
+    store.listCompletionTables.mockResolvedValueOnce([{ name: "SYS_USER", schema: "YJ1235", type: "table" }]).mockImplementationOnce(
       () =>
         new Promise((done) => {
           resolveRefresh = done;
