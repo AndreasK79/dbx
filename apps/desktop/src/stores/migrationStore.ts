@@ -35,6 +35,7 @@ export function useMigrationStore(backend: MigrationApi = api, options: Migratio
     step: 1 | 2 | 3;
   }>({ resetPreparation: null, resetReport: null, resetFailure: null, status: null, report: null, loading: true, busy: false, error: null, errorCode: null, errorMessage: null, entered: false, step: 1 });
   const migrationAttempted = ref(false);
+  const recovery = computed(() => Boolean(state.status?.keyRecoveryRequired && !state.status.needsMigration));
   const completed = computed(() => state.status !== null && !state.status.needsMigration && !state.status.keyRecoveryRequired && ["succeeded", "not_required"].includes(state.status.state));
   // A managed data-directory key is intentionally created when migration
   // starts. Its absence during the read-only preflight is actionable, not a
@@ -95,7 +96,7 @@ export function useMigrationStore(backend: MigrationApi = api, options: Migratio
   const initialize = () => checkStatus(false);
   const retryStatus = () => checkStatus(true);
   async function run(retry: boolean) {
-    if (state.busy) return;
+    if (state.busy || recovery.value) return;
     state.busy = true;
     migrationAttempted.value = true;
     state.step = 2;
@@ -204,21 +205,25 @@ export function useMigrationStore(backend: MigrationApi = api, options: Migratio
       encryptedRecordCount: s?.encryptedRecordCount,
       credentialResetAllowed: s?.credentialResetAllowed,
       credentialResetBlockedReason: s?.credentialResetBlockedReason,
-      credentialResetFailure: state.resetFailure,
-      credentialResetReport: state.resetReport,
+      credentialResetFailure: state.resetFailure && { code: state.resetFailure.code, stage: state.resetFailure.stage, hasBackup: Boolean(state.resetFailure.backupPath) },
+      credentialResetReport: state.resetReport && { state: state.resetReport.state, clearedRecordCount: state.resetReport.clearedRecordCount },
       legacyJsonFiles: s?.legacyJsonFiles,
       state: s?.state,
       counts: s ? { connections: s.connectionCount, databasePlaintext: s.databasePlaintextCount, plugin: s.pluginSecretCount, ai: s.aiSecretCount, tunnel: s.tunnelSecretCount, sync: s.syncCredentialCount } : {},
       keyProviderAvailable: s?.keyProviderAvailable,
       keyStatus: s?.keyStatus,
-      backupPath: s?.backupPath,
+      keySource: s?.keySource,
+      keyCreationAllowed: s?.keyCreationAllowed,
+      keyFileConfigured: s?.keyFileConfigured,
+      keyFileReadable: s?.keyFileReadable,
+      hasBackup: Boolean(s?.backupPath),
       errorCode: state.errorCode,
-      errorDetail: s?.errorDetail,
+
       failedStage: s?.failedStage,
     };
   }
   function enter() {
     if (completed.value && !state.busy) state.entered = true;
   }
-  return { state, blocking, completed, initialize, retryStatus, start: () => run(false), retry: () => run(true), cleanup, diagnostic, enter, prepareCredentialReset, resetCredentials, cancelCredentialReset };
+  return { state, blocking, recovery, completed, initialize, retryStatus, start: () => run(false), retry: () => run(true), cleanup, diagnostic, enter, prepareCredentialReset, resetCredentials, cancelCredentialReset };
 }

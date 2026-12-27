@@ -3,6 +3,7 @@ import { subscribeWebAppEvent } from "./webAppEvents";
 import type { MarkdownColumnComments, TransposedMarkdownLabels } from "@/lib/dataGrid/transposedMarkdown";
 import { readSnippetRemoteContentHash } from "@/lib/cloudSync/snippetAutoUploadConfig";
 import type { MongoDeleteId } from "@/lib/mongo/mongoDocumentValues";
+import type { SchemaDiffTableMetadataBatch } from "@/lib/schema/schemaDiffMetadataLoad";
 import type { SqlFileEncoding } from "./tauri";
 import type { StarRocksAlterOptions } from "@/lib/table/starrocksAlterOptions";
 import type { CreateTableDialectOptions } from "@/lib/table/starrocksPhysicalOptions";
@@ -293,6 +294,7 @@ import type { PluginToolPreview } from "@/types/pluginAiTools";
 import type { CsvExportMode, CsvTextFormatOptions } from "@/lib/export/csvQuoteMode";
 import type { MigrationPreflight, MigrationReport, CredentialResetPreparation, CredentialResetReport } from "./migration";
 export type { MigrationPreflight, MigrationReport } from "./migration";
+export const openTemporaryWorkspace = (): Promise<void> => Promise.reject(new Error("Temporary workspaces require DBX Desktop"));
 export const migrationStatus = (retry = false): Promise<MigrationPreflight> => get(`/api/migration/status${retry ? "?retry=true" : ""}`);
 export const migrationStart = (): Promise<MigrationReport> => post("/api/migration/start", {});
 export const migrationRetry = (): Promise<MigrationReport> => post("/api/migration/retry", {});
@@ -1544,6 +1546,15 @@ export async function getAllColumns(connectionId: string, database: string, sche
   return get(`/api/schema/all-columns?${qs({ connection_id: connectionId, database, schema })}`);
 }
 
+export async function loadSchemaDiffMetadata(connectionId: string, database: string, schema: string, tables: readonly string[]): Promise<SchemaDiffTableMetadataBatch> {
+  return post("/api/schema/schema-diff-metadata", {
+    connection_id: connectionId,
+    database,
+    schema,
+    tables: [...tables],
+  });
+}
+
 export async function listDataTypes(connectionId: string, database: string): Promise<string[]> {
   return get(`/api/schema/data-types?${qs({ connection_id: connectionId, database })}`);
 }
@@ -2078,6 +2089,7 @@ export async function executeInManualTransaction(
   boundStatements?: BlobBoundStatement[],
   deferLobs?: boolean,
   reportCompilationErrors?: boolean,
+  preservePartialResults?: boolean,
 ): Promise<QueryResult[]> {
   requireDesktopTransactions();
   return post("/api/query/manual/execute", {
@@ -2095,6 +2107,7 @@ export async function executeInManualTransaction(
     boundStatements,
     deferLobs,
     reportCompilationErrors,
+    preservePartialResults,
   });
 }
 

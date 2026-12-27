@@ -127,7 +127,10 @@ describe("migration failure actions", () => {
       expect(clipboard.copy).toHaveBeenCalledOnce();
       expect(clipboard.copy.mock.calls[0][0]).toContain("User interaction is not allowed.");
       expect(root.textContent).toContain("migration.agentPromptCopied");
-      expect(root.querySelector("textarea")?.value).toContain("User interaction is not allowed.");
+      // The diagnostic report carries the structured lock-failure code (upstream's
+      // rework dropped the raw errorDetail from the report JSON; the wizard's
+      // status line above still renders it).
+      expect(root.querySelector("textarea")?.value).toContain("KEYRING_ACCESS_FAILED");
     } finally {
       app.unmount();
     }

@@ -11,15 +11,13 @@ const { mqttGetMessagesMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/backend/api", () => ({
-  mqttGetBrokerInfo: vi.fn(
-    async (): Promise<MqttBrokerInfo> => ({
-      brokerUrl: "mqtt://localhost:1883",
-      clientId: "dbx-test",
-      connected: true,
-      protocolVersion: "5.0",
-      subscriptionCount: 1,
-    }),
-  ),
+  mqttGetBrokerInfo: vi.fn(async (): Promise<MqttBrokerInfo> => ({
+    brokerUrl: "mqtt://localhost:1883",
+    clientId: "dbx-test",
+    connected: true,
+    protocolVersion: "5.0",
+    subscriptionCount: 1,
+  })),
   mqttListTopics: vi.fn(async () => [["device/status", "atmostonce"]]),
   mqttListSavedTopicConfigs: vi.fn(async () => [{ topic: "device/status", qos: "atmostonce", enabled: true, noLocal: false }]),
   mqttGetMessages: mqttGetMessagesMock,
@@ -168,12 +166,15 @@ describe("MQTT 控制台暂停后选择消息 (issue #8353)", () => {
 
     mqttGetMessagesMock.mockClear();
     mqttGetMessagesMock.mockResolvedValue([messageAt(1, "device/other")]);
-    const messageRow = Array.from(container.querySelectorAll(".cursor-pointer")).find((element) => element.textContent?.includes("payload-0"));
+    // Upstream reworked the console's paused-click protection: the row-level
+    // click guard is gone and the topic button inside each message row carries
+    // the pause state as its disabled attribute.
+    const messageRow = container.querySelector<HTMLElement>('[data-testid="mqtt-message"]');
     expect(messageRow).toBeTruthy();
-    messageRow?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await Promise.resolve();
-    await Promise.resolve();
-    await nextTick();
+    expect(messageRow?.textContent).toContain("payload-0");
+    const topicButton = messageRow?.querySelector("button") ?? undefined;
+    expect(topicButton).toBeTruthy();
+    expect(topicButton?.disabled).toBe(true);
 
     expect(mqttGetMessagesMock).not.toHaveBeenCalled();
     expect(container.textContent).toContain("payload-0");

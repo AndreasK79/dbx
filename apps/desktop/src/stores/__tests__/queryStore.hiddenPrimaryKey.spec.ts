@@ -1485,7 +1485,7 @@ describe("queryStore hidden primary key editing", () => {
     await execution;
 
     expect(beginManualTransaction).toHaveBeenCalledWith("oracle-1", "ORCL", undefined, undefined);
-    expect(executeInManualTransaction).toHaveBeenCalledWith("txn-1", "SELECT t.* FROM APP.WIDE_TABLE t", "ORCL", undefined, expect.any(Number), true, undefined, undefined, "SELECT t.* FROM APP.WIDE_TABLE t", expect.any(String));
+    expect(executeInManualTransaction).toHaveBeenCalledWith("txn-1", "SELECT t.* FROM APP.WIDE_TABLE t", "ORCL", undefined, expect.any(Number), true, undefined, undefined, "SELECT t.* FROM APP.WIDE_TABLE t", expect.any(String), undefined, undefined, undefined, undefined, true);
     expect(store.tabs.find((tab) => tab.id === tabId)?.result?.large_value_cells).toEqual([{ row_index: 0, column_index: 1, original_bytes: 81920 }]);
   });
 
@@ -1531,7 +1531,7 @@ describe("queryStore hidden primary key editing", () => {
     await store.executeTabSql(tabId, sql);
     const tab = store.tabs.find((item) => item.id === tabId)!;
     expect(tab.autoCommit).toBe(false);
-    expect(executeInManualTransaction).toHaveBeenNthCalledWith(1, "txn-1", sql, "ORCL", undefined, expect.any(Number), false, 100, undefined, sql, expect.any(String));
+    expect(executeInManualTransaction).toHaveBeenNthCalledWith(1, "txn-1", sql, "ORCL", undefined, expect.any(Number), false, 100, undefined, sql, expect.any(String), undefined, undefined, undefined, undefined, true);
     expect(tab.result?.rows).toHaveLength(100);
 
     await store.executeTabSql(tabId, sql, {
@@ -1543,7 +1543,7 @@ describe("queryStore hidden primary key editing", () => {
       replaceActiveResultInGroup: true,
     });
 
-    expect(executeInManualTransaction).toHaveBeenNthCalledWith(2, "txn-1", sql, "ORCL", undefined, expect.any(Number), false, 100, "oracle-go-1", undefined, expect.any(String));
+    expect(executeInManualTransaction).toHaveBeenNthCalledWith(2, "txn-1", sql, "ORCL", undefined, expect.any(Number), false, 100, "oracle-go-1", undefined, expect.any(String), undefined, undefined, undefined, undefined, true);
     expect(tab.result?.rows).toHaveLength(200);
     expect(tab.result?.rows[100]).toEqual([101]);
   });
@@ -1661,7 +1661,7 @@ describe("queryStore hidden primary key editing", () => {
     // with the user-facing classification SQL (9th argument), but still opts
     // out of table-data preview. Every slot stays asserted — the spec's mocks
     // are fixed, so database/schema/row-limit/cursor args must not drift.
-    expect(executeInManualTransaction).toHaveBeenCalledWith("txn-1", "SELECT name, `id` AS `__DBX_PK_0` FROM users", "app", undefined, 100000, false, undefined, undefined, "SELECT name FROM users", expect.any(String));
+    expect(executeInManualTransaction).toHaveBeenCalledWith("txn-1", "SELECT name, `id` AS `__DBX_PK_0` FROM users", "app", undefined, 100000, false, undefined, undefined, "SELECT name FROM users", expect.any(String), undefined, undefined, undefined, undefined, true);
   });
 
   it("keeps a keyless Oracle query editable when its WHERE clause reads another table", async () => {
@@ -3632,7 +3632,7 @@ describe("queryStore hidden primary key editing", () => {
     if (autoCommit) {
       expect(executeMulti).toHaveBeenLastCalledWith("kb-1", "app", "SELECT * FROM large_table", undefined, expect.any(String), expect.objectContaining({ maxRows: 500, pageSize: 500, fetchSize: 500 }));
     } else {
-      expect(executeInManualTransaction).toHaveBeenLastCalledWith("txn-kb-low", "SELECT * FROM large_table", "app", undefined, 500, false, 500, undefined, "SELECT * FROM large_table", expect.any(String));
+      expect(executeInManualTransaction).toHaveBeenLastCalledWith("txn-kb-low", "SELECT * FROM large_table", "app", undefined, 500, false, 500, undefined, "SELECT * FROM large_table", expect.any(String), undefined, undefined, undefined, undefined, true);
     }
     expect(tab.result?.rows).toHaveLength(500);
     expect(tab.resultPageLimit).toBe(1_000);
@@ -3718,7 +3718,7 @@ describe("queryStore hidden primary key editing", () => {
     if (autoCommit) {
       expect(executeMulti).toHaveBeenLastCalledWith("kb-1", "app", "SELECT * FROM large_table", undefined, expect.any(String), expect.objectContaining({ maxRows: 200_000, pageSize: 200_000, fetchSize: 200_000 }));
     } else {
-      expect(executeInManualTransaction).toHaveBeenLastCalledWith("txn-kb-1", "SELECT * FROM large_table", "app", undefined, 200_000, false, 200_000, undefined, "SELECT * FROM large_table", expect.any(String));
+      expect(executeInManualTransaction).toHaveBeenLastCalledWith("txn-kb-1", "SELECT * FROM large_table", "app", undefined, 200_000, false, 200_000, undefined, "SELECT * FROM large_table", expect.any(String), undefined, undefined, undefined, undefined, true);
     }
     expect(editorSettings.queryResultMaxRows).toBe(100_000);
     expect(tab.result?.rows).toHaveLength(150_000);
@@ -3739,7 +3739,7 @@ describe("queryStore hidden primary key editing", () => {
     if (autoCommit) {
       expect(executeMulti).toHaveBeenLastCalledWith("kb-1", "app", "SELECT * FROM large_table", undefined, expect.any(String), expect.objectContaining({ maxRows: 100_000, pageSize: 100_000, fetchSize: 100_000 }));
     } else {
-      expect(executeInManualTransaction).toHaveBeenLastCalledWith("txn-kb-1", "SELECT * FROM large_table", "app", undefined, 100_000, false, 100_000, undefined, "SELECT * FROM large_table", expect.any(String));
+      expect(executeInManualTransaction).toHaveBeenLastCalledWith("txn-kb-1", "SELECT * FROM large_table", "app", undefined, 100_000, false, 100_000, undefined, "SELECT * FROM large_table", expect.any(String), undefined, undefined, undefined, undefined, true);
     }
     expect(tab.resultQueryResultMaxRowsOverride).toBeUndefined();
   });

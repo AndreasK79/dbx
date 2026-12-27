@@ -238,7 +238,9 @@ describe("queryStore streaming statement notices", () => {
     const stream = mocks.capturedStreams.at(-1)!;
 
     expect(tab.streamingNotices?.executionId).toBe(stream.executionId);
-    expect(mocks.executeInManualTransaction.mock.calls[0]?.at(-1)).toBe(stream.executionId);
+    // The execution id rides at its fixed position (index 9), ahead of the
+    // trailing timeout / partial-results arguments.
+    expect(mocks.executeInManualTransaction.mock.calls[0]?.[9]).toBe(stream.executionId);
 
     stream.onStatementNotices({ executionId: stream.executionId, statementIndex: 0, notices: [notice("txn notice")] });
     expect(tab.streamingNotices?.items.map((item) => item.message.message)).toEqual(["txn notice"]);

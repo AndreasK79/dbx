@@ -249,9 +249,9 @@ describe("queryStore Oracle/OceanBase manual-transaction sticky state (behavior 
     expect(mocks.executeInManualTransaction).toHaveBeenCalledOnce();
     const args = mocks.executeInManualTransaction.mock.calls[0]!;
     expect(args[0]).toBe("txn-oracle");
-    // classificationSql is the last argument before the notice stream's
-    // execution id.
-    expect(args.at(-2)).toBe("SELECT * FROM EMP");
+    // classificationSql sits at its fixed position (index 8) ahead of the
+    // trailing execution id / timeout / partial-results arguments.
+    expect(args[8]).toBe("SELECT * FROM EMP");
   });
 
   it("keeps a clean Oracle manual session clean after a proven simple SELECT", async () => {
@@ -357,9 +357,10 @@ describe("queryStore Oracle/OceanBase manual-transaction sticky state (behavior 
     });
 
     const args = mocks.executeInManualTransaction.mock.calls[0]!;
-    // Page fetch carries no classificationSql (second-to-last argument, after
-    // the execution id), so it cannot change the sticky bit.
-    expect(args.at(-2)).toBeUndefined();
+    // Page fetch carries no classificationSql (fixed index 8, ahead of the
+    // trailing execution id / timeout / partial-results arguments), so it
+    // cannot change the sticky bit.
+    expect(args[8]).toBeUndefined();
     const tab = store.tabs.find((item) => item.id === tabId)!;
     // Page fetch must neither set nor clear the dirty bit.
     expect(tab.txnPossiblyDirty).toBe(true);
@@ -599,7 +600,7 @@ describe.each([
     await store.executeTabSql(tabId, "SELECT * FROM users");
 
     const args = mocks.executeInManualTransaction.mock.calls[0]!;
-    expect(args.at(-2)).toBe("SELECT * FROM users");
+    expect(args[8]).toBe("SELECT * FROM users");
     const tab = store.tabs.find((item) => item.id === tabId)!;
     expect(tab.txnPossiblyDirty).not.toBe(true);
     expect(tab.txnSessionId).toBe(txnId);

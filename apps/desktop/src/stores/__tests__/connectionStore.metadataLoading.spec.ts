@@ -1975,7 +1975,10 @@ describe("connectionStore metadata loading", () => {
     databaseNode.isExpanded = false;
     await store.loadSchemas(connection.id, "app");
 
-    expect(loadSchemaCache.mock.calls.map(([key]) => key)).toEqual([`${connection.id}:app:schemas-v3:hide-system`, `${connection.id}:app:schemas-v3:show-system`]);
+    // Upstream's ownerAwareMetadataCacheVersion: kingbase rides the
+    // owner-aware schemas-v5 key; opengauss keeps the v3 key.
+    const schemasVersion = dbType === "kingbase" ? "schemas-v5" : "schemas-v3";
+    expect(loadSchemaCache.mock.calls.map(([key]) => key)).toEqual([`${connection.id}:app:${schemasVersion}:hide-system`, `${connection.id}:app:${schemasVersion}:show-system`]);
     expect(databaseNode.children?.filter((node) => node.type === "schema").map((node) => node.label)).toEqual(["information_schema", "pg_catalog", "public"]);
   });
 
