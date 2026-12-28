@@ -323,23 +323,22 @@ describe("shortcutRegistry editor actions", () => {
     }
   });
 
-  it("registers a conflict-free global shortcut for the Plugin Center", () => {
+  it("registers the Plugin Center action unbound by default", () => {
     const definition = SHORTCUT_DEFINITIONS.find((item) => item.id === "openPluginCenter");
 
     expect(definition).toMatchObject({
       id: "openPluginCenter",
       labelKey: "settings.shortcutOpenPluginCenter",
       scope: "global",
-      defaultShortcut: "Mod+Alt+P",
+      defaultShortcut: "",
     });
-    expect(DEFAULT_SHORTCUT_SETTINGS.openPluginCenter).toBe("Mod+Alt+P");
-    expect(formatShortcut(DEFAULT_SHORTCUT_SETTINGS.openPluginCenter, "Win32")).toBe("Ctrl+Alt+P");
-    expect(formatShortcut(DEFAULT_SHORTCUT_SETTINGS.openPluginCenter, "MacIntel")).toBe("Cmd+Alt+P");
-    // The default must stay free on both platforms; an explicit clear stays unbound.
-    expect(findShortcutConflict("openPluginCenter", DEFAULT_SHORTCUT_SETTINGS.openPluginCenter, DEFAULT_SHORTCUT_SETTINGS, "Win32")).toBeNull();
-    expect(findShortcutConflict("openPluginCenter", DEFAULT_SHORTCUT_SETTINGS.openPluginCenter, DEFAULT_SHORTCUT_SETTINGS, "MacIntel")).toBeNull();
+    expect(DEFAULT_SHORTCUT_SETTINGS.openPluginCenter).toBe("");
+    expect(formatShortcut(DEFAULT_SHORTCUT_SETTINGS.openPluginCenter, "Win32")).toBe("");
+    expect(formatShortcut(DEFAULT_SHORTCUT_SETTINGS.openPluginCenter, "MacIntel")).toBe("");
+    // Unbound by default (upstream #18032): quick open owns Mod+P and the
+    // Mod+Alt surface-opening family is taken; an explicit clear stays unbound.
     expect(normalizeShortcutSettings({ openPluginCenter: "" }, "Win32").openPluginCenter).toBe("");
-    expect(normalizeShortcutSettings(undefined, "MacIntel").openPluginCenter).toBe("Mod+Alt+P");
+    expect(normalizeShortcutSettings(undefined, "MacIntel").openPluginCenter).toBe("");
   });
 
   it("registers a conflict-free global shortcut for Zen mode", () => {

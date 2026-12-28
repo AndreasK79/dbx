@@ -2064,7 +2064,7 @@ async fn try_export_mysql_query_result_stream(
                     return Err(MYSQL_EXPORT_SOURCE_TRANSACTION_ACTIVE.into());
                 }
                 let identity = state
-                    .mysql_client_session_identity(&key, &pool, database)
+                    .mysql_client_session_identity(&key, &pool)
                     .await
                     .filter(|(_, token)| Some(*token) == source.token)
                     .ok_or(MYSQL_EXPORT_SOURCE_SESSION_LOST)?;
@@ -2142,7 +2142,7 @@ async fn try_export_mysql_query_result_stream(
     };
     if let Some((physical_id, token)) = borrowed_identity {
         if conn.id() != physical_id
-            || state.mysql_client_session_identity(&pool_key, &pool, database).await != Some((physical_id, token))
+            || state.mysql_client_session_identity(&pool_key, &pool).await != Some((physical_id, token))
         {
             return Err(MYSQL_EXPORT_SOURCE_SESSION_LOST.into());
         }
@@ -2150,6 +2150,9 @@ async fn try_export_mysql_query_result_stream(
         if state.has_preserved_explicit_transaction(&pool_key).await {
             return Err(MYSQL_EXPORT_SOURCE_TRANSACTION_ACTIVE.into());
         }
+        // The script may have switched databases after this result was produced.
+        crate::query::apply_mysql_client_session_context(state, &pool_key, &pool, &mut conn, Some(database), false)
+            .await?;
     } else {
         if let Some(catalog) = catalog {
             // The database name may exist only in this catalog. Select the catalog first, as in normal queries.

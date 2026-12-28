@@ -48,6 +48,7 @@ export const MAX_SETTINGS_TRANSFER_FILE_BYTES = 5 * 1024 * 1024;
  */
 export const TRANSFERABLE_DESKTOP_SETTINGS_KEYS = [
   "show_tray_icon",
+  "minimize_to_tray_on_start",
   "icon_theme",
   "quit_on_close",
   "debug_logging_enabled",
@@ -213,6 +214,7 @@ const SETTINGS_TRANSFER_CATEGORY_KEYS: Record<SettingsTransferCategoryId, readon
     "sequenceCompletionEnabled",
     "sortCompletionColumnsAlphabetically",
     "selectFirstCompletionOnOpen",
+    "compactSqlCompletionSources",
     "completionAutoActivationDelayMs",
     "completionTriggerMode",
     "completionMatchMode",
@@ -253,6 +255,7 @@ const SETTINGS_TRANSFER_CATEGORY_KEYS: Record<SettingsTransferCategoryId, readon
     "queryResultsOnRight",
     "crossWindowTabDragPreviewEnabled",
     "tabGroupMode",
+    "colorizeConnectionSidebar",
     "colorizeConnectionTabs",
     "colorizeConnectionTabsScope",
     "tabSortMode",
@@ -264,6 +267,7 @@ const SETTINGS_TRANSFER_CATEGORY_KEYS: Record<SettingsTransferCategoryId, readon
     "sidebarColumnDoubleClickAction",
     "sidebarObjectDisplay",
     "sidebarSimpleHideIndexes",
+    "sidebarShowTreeTools",
     "routineSourceOpenMode",
     "sidebarTableSearchEnabled",
     "sidebarSearchOpenedDatabasesOnly",
@@ -319,6 +323,7 @@ const SETTINGS_TRANSFER_CATEGORY_KEYS: Record<SettingsTransferCategoryId, readon
     "showIndexIndicatorsInHeader",
     "compactColumnHeaderActions",
     "queryResultHeaderClickOpensFilter",
+    "hideColumnHeaderActions",
     "dataGridQuickEntry",
     "dataGridFilterEditorView",
     "dataGridKeepFilterEditorExpanded",
@@ -390,7 +395,7 @@ const SETTINGS_TRANSFER_CATEGORY_KEYS: Record<SettingsTransferCategoryId, readon
   ],
   shortcuts: ["shortcuts", "sqlShortcuts"],
   snippets: ["snippets", "snippetTriggerKey", "snippetSuggestions"],
-  other: ["updateDownloadSource", "updateChannel", "updateNotificationsEnabled", "autoDownloadUpdates", "autoUpdateApp", "autoUpdateDrivers", "autoUpdateJdbc", "autoUpdateMcp", "autoUpdatePlugins"],
+  other: ["updateDownloadSource", "updateChannel", "updateNotificationsEnabled", "autoDownloadUpdates", "autoUpdateApp", "driverUpdateNotificationsEnabled", "autoUpdateDrivers", "autoUpdateJdbc", "autoUpdateMcp", "autoUpdatePlugins"],
 };
 
 const KEY_TO_CATEGORY = new Map<string, SettingsTransferCategoryId>();
@@ -490,6 +495,7 @@ const PASS_THROUGH_BOOLEAN_KEYS = [
   "showIndexIndicatorsInHeader",
   "compactColumnHeaderActions",
   "queryResultHeaderClickOpensFilter",
+  "hideColumnHeaderActions",
   "dataGridQuickEntry",
   "dataGridConnectionColors",
   "dataGridStripedRows",

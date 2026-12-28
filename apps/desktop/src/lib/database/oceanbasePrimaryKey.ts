@@ -204,7 +204,17 @@ export async function readOceanbasePrimaryKeySnapshot(target: PrimaryKeyTarget, 
       fail("unsupportedIndex");
     if (!same(indexUsers, [[target.schema, target.tableName, change.name, "P"]])) fail("sharedIndex");
     const reportedIndexes = indexes.filter((index) => index.name === indexName);
-    if (reportedIndexes.length !== 1 || !same(reportedIndexes[0]?.columns, indexColumns.map((row) => row[0])) || reportedIndexes[0]?.is_unique !== (uniqueness === "UNIQUE") || reportedIndexes[0]?.is_primary !== true || reportedIndexes[0]?.index_type !== "NORMAL") fail("incompleteMetadata");
+    if (
+      reportedIndexes.length !== 1 ||
+      !same(
+        reportedIndexes[0]?.columns,
+        indexColumns.map((row) => row[0]),
+      ) ||
+      reportedIndexes[0]?.is_unique !== (uniqueness === "UNIQUE") ||
+      reportedIndexes[0]?.is_primary !== true ||
+      reportedIndexes[0]?.index_type !== "NORMAL"
+    )
+      fail("incompleteMetadata");
   }
   if (oracle && change.oracleIndex && (change.oracleIndex.name || change.oracleIndex.policy === "none")) {
     const index = change.oracleIndex;
@@ -398,4 +408,13 @@ export async function executeOceanbasePrimaryKeyPlan(plan: OceanbasePrimaryKeyPl
     result.readbackError = error instanceof Error ? error.message : String(error);
   }
   return result;
+}
+
+export function canQuickDropExistingPrimaryKey(canEditExistingPrimaryKey: boolean, columns: ReadonlyArray<{ original?: { is_primary_key?: boolean } | null; markedForDrop?: boolean }>): boolean {
+  if (!canEditExistingPrimaryKey) return false;
+  return columns.some((column) => Boolean(column.original?.is_primary_key) && !column.markedForDrop);
+}
+
+export function findExistingPrimaryKeyConstraint<T extends { constraint_type?: string | null }>(constraints: readonly T[]): T | undefined {
+  return constraints.find((constraint) => constraint.constraint_type === "PRIMARY KEY");
 }
