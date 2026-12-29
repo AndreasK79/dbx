@@ -1900,7 +1900,10 @@ SELECT @value AS Message;`;
 
   it("executes a formatted Dameng DBLink query without a parameter dialog or SQL changes", async () => {
     const sql = await formatSqlText("select * from test.table_name@dm1", "dameng");
-    expect(sql).toContain("table_name @dm1");
+    // fd3e71f09 keeps database-link suffixes attached while formatting; this
+    // suite's older spaced expectation predates it. The formatted query must
+    // still execute without a parameter dialog or SQL changes.
+    expect(sql).toContain("table_name@dm1");
     const activeTab = ref<QueryTab | undefined>({ ...queryTab("test"), sql });
     const activeConnection = ref<ConnectionConfig | undefined>(connection("dameng"));
     const activeOutputView = ref<"result" | "summary" | "explain" | "chart">("result");

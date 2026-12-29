@@ -125,13 +125,12 @@ it("settles a superseded table completion while opening the popup for the new pr
   const current = provide();
   await vi.advanceTimersByTimeAsync(31);
 
-  // Upstream's settle contract: the superseded session resolves with the
-  // rebuilt live result plus an update hook instead of null — CodeMirror's
-  // own source arbitration keeps the newer query's menu on top.
+  // Upstream's reverted settle contract: a superseded session resolves null —
+  // CodeMirror's own source arbitration keeps the newer query's menu on top,
+  // and the newer query delivers the loaded match itself.
   expect(superseded).toHaveBeenCalledTimes(1);
   const settled = superseded.mock.calls[0]![0] as { update?: unknown } | null | undefined;
-  expect(settled).not.toBeNull();
-  expect(typeof settled?.update).toBe("function");
+  expect(settled).toBeNull();
   expect((await current)?.options.map((option) => option.label)).toContain("report_zebra");
 });
 
@@ -152,16 +151,16 @@ describe.each([false, true])("MySQL-compatible table completion before LIMIT (se
 
     expect((await provide(false))?.options.map((option) => option.label)).toEqual([cached.name]);
     // The refresh rides the typing debounce (30 ms in this harness) and lands
-    // through the open menu's update hook: the session rebuild dispatches
-    // CodeMirror's completion-refresh user event instead of restarting the
-    // menu (the fork's old path went through startCompletion).
-    const dispatchSpy = vi.spyOn(currentView, "dispatch");
+    // by re-triggering the active completion: the landed remote list is
+    // stashed as the ready table result and the typed completion restarts
+    // against it (upstream's revert dropped the metadata-session update hook
+    // that used to dispatch CodeMirror's completion-refresh user event).
     await vi.advanceTimersByTimeAsync(31);
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ userEvent: "input.type.dbxCompletionRefresh" }));
-    // The rebuilt menu's data came from that scoped fetch — the flush rebuilt
-    // the session from the async result, so the newly loaded match is in the
-    // menu CodeMirror re-renders. (A fresh sync build still serves the
-    // cache-only candidate set; the store-level index catches up separately.)
+    await vi.waitFor(() => expect(startCompletion).toHaveBeenCalled());
+    // The restarted menu's data came from that scoped fetch — the newly
+    // loaded match is in the menu CodeMirror re-renders. (A fresh sync build
+    // still serves the cache-only candidate set; the store-level index
+    // catches up separately.)
     expect(store.listCompletionTables).toHaveBeenCalled();
   });
 
@@ -218,7 +217,7 @@ describe.each([false, true])("OceanBase standalone routine completion (semantic=
     settings.editorSettings.generateSqlQuoteIdentifiers = true;
     store.listCompletionObjects.mockResolvedValue([{ name: "Do.Work", schema: "Mixed.Owner", type: "procedure", signature: "" }]);
     const result = await provide();
-    expect(store.listCompletionObjects).toHaveBeenCalledWith("connection", "OB", "", 100, "Mixed.Owner", undefined, false, "APP", expect.any(Array), false, expect.any(Function));
+    expect(store.listCompletionObjects).toHaveBeenCalledWith("connection", "OB", "", 100, "Mixed.Owner", undefined, false, "APP", expect.any(Array), false);
     const option = result!.options.find((candidate) => candidate.label === "Do.Work")!;
     expect(option).toBeDefined();
     if (typeof option.apply === "function") option.apply(currentView, option, result!.from, currentView.state.doc.length);
@@ -234,7 +233,7 @@ describe.each([false, true])("OceanBase standalone routine completion (semantic=
     settings.editorSettings.generateSqlQuoteIdentifiers = true;
     store.listCompletionObjects.mockImplementation(async (...args: unknown[]) => (args[5] === packageName ? [{ name: "Do.Work", schema: owner, parentSchema: owner, parentName: packageName, type: "procedure", signature: "", routineId: "101:1" }] : []));
     const result = await provide();
-    expect(store.listCompletionObjects).toHaveBeenCalledWith("connection", "OB", "", 100, owner, packageName, false, "APP", expect.any(Array), false, expect.any(Function));
+    expect(store.listCompletionObjects).toHaveBeenCalledWith("connection", "OB", "", 100, owner, packageName, false, "APP", expect.any(Array), false);
     const option = result!.options.find((candidate) => candidate.label === "Do.Work")!;
     expect(option).toBeDefined();
     if (typeof option.apply === "function") option.apply(currentView, option, result!.from, currentView.state.doc.length);
@@ -283,21 +282,22 @@ describe("OceanBase INSERT completion", () => {
     const { provide, store } = createHarness({ databaseType: "oceanbase-oracle", dialect: "oracle", schema: "APP", modelValue: `INSERT INTO ${source} (` });
     store.listCompletionColumns.mockImplementation(async (...args: unknown[]) => (args[3] === explicitSchema ? [{ name: "ID", table: "Alias", schema: explicitSchema }] : []));
     expect((await provide())?.options.map((option) => option.label)).toContain("ID");
-    expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "demo", "Alias", explicitSchema, expect.objectContaining({ currentSchema: "APP" }), undefined, expect.objectContaining({ onRemote: expect.any(Function) }));
-    if (source.startsWith('"')) expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "demo", "Alias", explicitSchema, expect.objectContaining({ tableQuoted: true }), undefined, expect.objectContaining({ onRemote: expect.any(Function) }));
+    expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "demo", "Alias", explicitSchema, expect.objectContaining({ currentSchema: "APP" }), undefined);
+    if (source.startsWith('"')) expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "demo", "Alias", explicitSchema, expect.objectContaining({ tableQuoted: true }), undefined);
   });
 
-  it("resolves an unqualified INSERT lookup against the session schema", async () => {
-    // Upstream's completion rework resolves unqualified Oracle-family names
-    // through the session's schema instead of passing a schema-less lookup:
-    // the store call carries the resolved owner while the request context
-    // keeps the current schema for cache scoping. The fork's old background
-    // refresh on the null-local path is gone with it — the typed path's
-    // async fetch owns cold caches now.
+  it("serves unqualified INSERT columns through the background refresh", async () => {
+    // After upstream's revert of the session-schema rework, the typed call on a
+    // cold INSERT cache returns null and hands the fetch to the background
+    // refresh: the unqualified OceanBase lookup goes out schema-less with the
+    // session schema carried in the request context (cache scoping), the
+    // landed columns are cached, and the next menu build serves them.
     const { provide, store } = createHarness({ databaseType: "oceanbase-oracle", dialect: "oracle", schema: "APP", modelValue: "INSERT INTO Alias (" });
-    store.lookupLocalCompletionColumns.mockImplementation((...args: unknown[]) => (args[3] === "APP" ? [{ name: "ID", table: "Alias" }] : []));
+    store.refreshCompletionColumns.mockImplementation(async (...args: unknown[]) => (args[3] == null ? [{ name: "ID", table: "Alias", schema: "APP" }] : []));
+    await provide(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(store.refreshCompletionColumns).toHaveBeenCalledWith("connection", "demo", "Alias", undefined, expect.objectContaining({ currentSchema: "APP" }), undefined);
     expect((await provide(false))?.options.map((option) => option.label)).toContain("ID");
-    expect(store.lookupLocalCompletionColumns).toHaveBeenCalledWith("connection", "demo", "Alias", "APP", undefined, expect.objectContaining({ currentSchema: "APP" }));
   });
 });
 
@@ -325,7 +325,7 @@ describe.each([false, true])("Snowflake namespace completion (semantic=%s)", (se
     props.schema = undefined;
     const result = await provide();
     expect(result?.options.map((option) => option.label)).toContain("PUBLIC");
-    expect(store.listCompletionSchemas).toHaveBeenCalledWith("connection", database.toUpperCase(), expect.any(Function));
+    expect(store.listCompletionSchemas).toHaveBeenCalledWith("connection", database.toUpperCase());
     expect(result?.options.map((option) => option.label)).toEqual(["PUBLIC"]);
   });
 
@@ -335,7 +335,7 @@ describe.each([false, true])("Snowflake namespace completion (semantic=%s)", (se
   ] as const)("keeps the exact quoted database %s when listing schemas", async (qualifier, database, schemas) => {
     const { provide, store } = snowflakeHarness(`SELECT * FROM ${qualifier}.`);
     expect((await provide())?.options.map((option) => option.label).sort()).toEqual(schemas);
-    expect(store.listCompletionSchemas).toHaveBeenCalledWith("connection", database, expect.any(Function));
+    expect(store.listCompletionSchemas).toHaveBeenCalledWith("connection", database);
   });
 
   it.each([
@@ -520,7 +520,7 @@ describe.each([false, true])("Snowflake namespace completion (semantic=%s)", (se
     store.lookupLocalCompletionDatabases.mockReturnValue(["OTHER_DB"]);
     store.lookupLocalCompletionSchemas.mockImplementation((...args: unknown[]) => (args[1] === "OTHER_DB" ? ["PUBLIC"] : []));
     expect((await provide())?.options.map((option) => option.label)).toEqual(["PUBLIC"]);
-    expect(store.refreshCompletionSchemas).toHaveBeenCalledWith("connection", "OTHER_DB", expect.any(Function));
+    expect(store.refreshCompletionSchemas).toHaveBeenCalledWith("connection", "OTHER_DB");
   });
 });
 
@@ -1030,10 +1030,12 @@ describe("SQL column completion after column metadata lands (JOIN/UPDATE)", () =
     const first = await harness.provide(false);
     expect(first?.options.some((option) => option.type === "column")).toBe(true);
     expect(first?.options.some((option) => option.type === "snippet")).toBe(true);
-    // The orders columns rode the async completion itself: the store's scoped
-    // loader delivered them for the same result (the background refresh no
-    // longer re-fetches through refreshCompletionColumns).
-    expect(harness.store.listCompletionColumns.mock.calls.some((args: unknown[]) => args[0] === "connection" && args[2] === "orders")).toBe(true);
+    // The orders columns rode the same completion: after the revert of the
+    // metadata-session rework the debounced async result reads the column
+    // cache that the background refresh (or its own scoped fetch) just filled,
+    // so either store loader delivering "orders" satisfies the contract.
+    const columnsFetched = harness.store.listCompletionColumns.mock.calls.some((args: unknown[]) => args[0] === "connection" && args[2] === "orders") || harness.store.refreshCompletionColumns.mock.calls.some((args: unknown[]) => args[0] === "connection" && args[2] === "orders");
+    expect(columnsFetched).toBe(true);
   }, 8000);
 
   it("keeps WHERE-clause columns through a typed prefix when a snippet also matches", async () => {
@@ -1288,11 +1290,13 @@ describe("Oracle SQL column completion case-insensitivity and live refresh (#152
       { name: "SYS_USER", schema: "YJ1235", type: "table" },
     ];
     store.lookupLocalCompletionTables.mockReturnValue(refreshedTables);
-    // The refresh lands through the open menu's update hook: the session
-    // rebuild dispatches CodeMirror's completion-refresh user event.
-    const dispatchSpy = vi.spyOn(currentView, "dispatch");
+    // The refresh lands through a re-trigger of the active completion: after the
+    // upstream revert there is no metadata-session update hook dispatching
+    // CodeMirror's completion-refresh user event anymore; the landed remote
+    // result is stashed as the ready table result and the typed completion
+    // restarts against it.
     resolveRefresh(refreshedTables);
-    await vi.waitFor(() => expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ userEvent: "input.type.dbxCompletionRefresh" })));
+    await vi.waitFor(() => expect(startCompletion).toHaveBeenCalled());
   });
 
   it("prefers the active Dameng schema over another cached schema for unqualified table columns (#15630)", async () => {
@@ -1315,7 +1319,7 @@ describe("Oracle SQL column completion case-insensitivity and live refresh (#152
 
     const result = await provide(true);
     expect(result?.options.map((option) => option.label)).toContain("id");
-    expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "", "sys_user", "YJ1235", expect.objectContaining({ tableQuoted: false }), undefined, expect.objectContaining({ onRemote: expect.any(Function) }));
+    expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "", "sys_user", "YJ1235", expect.objectContaining({ tableQuoted: false }), undefined);
   });
 
   it("does not query routine objects for Dameng table alias qualifiers when completing columns (#15630)", async () => {
@@ -1340,7 +1344,7 @@ describe("Oracle SQL column completion case-insensitivity and live refresh (#152
     const result = await provide(true);
     expect(result?.options.map((option) => option.label)).toContain("id");
     expect(store.listCompletionObjects).not.toHaveBeenCalled();
-    expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "", "SYS_USER", "YJ1235", expect.objectContaining({ tableQuoted: false, schemaQuoted: false }), undefined, expect.objectContaining({ onRemote: expect.any(Function) }));
+    expect(store.listCompletionColumns).toHaveBeenCalledWith("connection", "", "SYS_USER", "YJ1235", expect.objectContaining({ tableQuoted: false, schemaQuoted: false }), undefined);
   });
 });
 

@@ -863,7 +863,7 @@ export function useSqlExecution(deps: {
       }
     } else if (currentTab.result && !currentTab.result.columns.length && !currentTab.results?.some((result) => result.columns.length > 0)) {
       if (executionTabStillActive && deps.activeOutputView.value !== "messages") {
-        deps.activeOutputView.value = statementCount === 1 ? defaultViewForResult(currentTab.result) : "summary";
+        deps.activeOutputView.value = statementCount === 1 ? defaultViewForResult(currentTab.result, sql) : "summary";
       }
     } else if (currentTab.uiState?.autoSwitchedToMessagesDuringExecution) {
       const hasTabularData =
@@ -1272,7 +1272,9 @@ export function useSqlExecution(deps: {
         } else if (success && (latest.result?.columns.length || latest.results?.some((result) => result.columns.length))) {
           deps.activeOutputView.value = "result";
         } else if (success) {
-          deps.activeOutputView.value = "summary";
+          // 末尾不再写死 summary：没有网格可显示时交给 defaultViewForResult，它会从结果自带的
+          // 语句认出过程块，把块自己写的输出显示出来（#16539）。没有消息时结果仍是 summary。
+          deps.activeOutputView.value = latest.result ? defaultViewForResult(latest.result) : "summary";
         } else if (!cancelRequested() && !tabCancelRequested(cancelRequestCount) && latest.userPinnedOutputViewDuringExecution !== true) {
           deps.activeOutputView.value = "summary";
         }
