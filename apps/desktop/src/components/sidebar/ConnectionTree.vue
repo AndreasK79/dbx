@@ -74,9 +74,9 @@ import { formatSidebarTableCopyText } from "@/lib/sidebar/sidebarTableNameCopy";
 import { pruneTreeSelectionToVisibleNodeIds } from "@/lib/sidebar/sidebarTreeSelection";
 import { sidebarUserAdminVisibility } from "@/lib/sidebar/sidebarUserAdminVisibility";
 import { isEditableSidebarTypeSearchTarget, sidebarTypeSearchNextQuery } from "@/lib/sidebar/sidebarTypeSearch";
-import { isInternalDorisCatalog, supportsObjectBrowserTreeNode, usesTreeSchemaMode } from "@/lib/database/databaseFeatureSupport";
+import { isInternalDorisCatalog, supportsObjectBrowserTreeNode } from "@/lib/database/databaseFeatureSupport";
 import { pinnedTreeNodeIdentityMatches, treeNodePinIdentity, type PinnedTreeNodeIdentity } from "@/lib/app/pinnedItems";
-import { connectionObjectTreeNodeSchema, connectionShouldDiscoverJdbcSchemas, connectionUsesConnectionRootSchemaMode, connectionUsesDatabaseObjectTreeMode, effectiveDatabaseTypeForConnection } from "@/lib/database/jdbcDialect";
+import { connectionObjectTreeNodeSchema, connectionShouldDiscoverJdbcSchemas, connectionUsesConnectionRootSchemaMode, connectionUsesTreeSchemaMode, effectiveDatabaseTypeForConnection } from "@/lib/database/jdbcDialect";
 import {
   activeTabSidebarTarget,
   expandSidebarLocatePath,
@@ -759,6 +759,8 @@ const qualifiedGlobalSearch = computed(() => {
   return splitQualifiedTableQuery(deferredSearchQuery.value);
 });
 
+const keepSearchNavigation = computed(() => !qualifiedGlobalSearch.value && !searchableNodeTypes.value);
+
 // Paged database lists (huge ProxySQL schema counts) keep most databases out of
 // the tree; mount the ones this search matches so the filter below can show
 // them. In `schema.table` the first segment names the MySQL database.
@@ -832,7 +834,7 @@ function isGlobalTableIndexParent(node: TreeNode): boolean {
   if (node.type === "schema" || node.type === "linked-server-schema") return true;
   if (node.type !== "database") return false;
   const config = store.getConfig(node.connectionId || "");
-  return config?.db_type !== "sqlserver" && !(usesTreeSchemaMode(effectiveDatabaseTypeForConnection(config)) && !connectionUsesDatabaseObjectTreeMode(config)) && !connectionShouldDiscoverJdbcSchemas(config);
+  return config?.db_type !== "sqlserver" && !connectionUsesTreeSchemaMode(config) && !connectionShouldDiscoverJdbcSchemas(config);
 }
 
 // Discovery can outlive the search scope. Metadata loaders expand their targets,
@@ -1047,6 +1049,7 @@ const filteredNodes = computed(() => {
   });
   const qualified = qualifiedGlobalSearch.value;
   const treeSearchOptions = {
+    keepNavigation: keepSearchNavigation.value && !activeSearchDatabase.value,
     regexMode: regexMode.value,
     matchMode: searchMatchMode.value,
     expandedOnly: searchOnlyExpandedBranches.value,
@@ -2636,7 +2639,6 @@ async function ensureTreeLoadedForTarget(target: ActiveTabSidebarTarget, opts?: 
 
   // Find the database node
   const targetSchema = "schema" in target ? target.schema : undefined;
-  const effectiveDbType = effectiveDatabaseTypeForConnection(config);
   if ((target.type === "table" || target.type === "query-context") && connectionUsesConnectionRootSchemaMode(config)) {
     const schemaName = targetSchema || target.database;
     if (!schemaName) return;
@@ -2663,7 +2665,7 @@ async function ensureTreeLoadedForTarget(target: ActiveTabSidebarTarget, opts?: 
   }
   // Runtime Queries children do not mean that the database metadata was loaded.
   const databaseChildrenLoaded = opts?.requireDatabaseChildren ? store.canUseLoadedTreeNodeToggle(dbNode) : !!dbNode.children && dbNode.children.length > 0;
-  const usesSchemaTree = (usesTreeSchemaMode(effectiveDbType) && !connectionUsesDatabaseObjectTreeMode(config)) || connectionShouldDiscoverJdbcSchemas(config);
+  const usesSchemaTree = connectionUsesTreeSchemaMode(config) || connectionShouldDiscoverJdbcSchemas(config);
   const shouldLoadSchemaTables = target.type === "table" && !!targetSchema && usesSchemaTree;
   // A huge schema list mounts one page; bring the target schema into view.
   const revealTargetSchema = async () => {
@@ -2799,7 +2801,7 @@ function onSearchToggle(node: TreeNode) {
     if (node.children?.length) collectDescendants(node.children);
   } else {
     next.delete(node.id);
-    if (node.type === "group-partitions" || (keepInactiveVisible.value && node.children?.length)) expanded.add(node.id);
+    expanded.add(node.id);
   }
   searchCollapsedIds.value = next;
   searchExpandedIds.value = expanded;

@@ -69,8 +69,15 @@ describe("postgres FK drill-through (unqualified sources)", () => {
   });
 
   it("matches the schema exactly in the FK query (why the default is load-bearing)", () => {
+    // Upstream reworked the query to resolve the source relation by OID, but the
+    // binding contract is unchanged: schema is $1, table is $2, and a non-empty
+    // schema must match the namespace exactly — which is why the caller's
+    // empty-schema "public" default above stays load-bearing.
     const sql = postgresSource.slice(postgresSource.indexOf("fn postgres_foreign_keys_sql()"), postgresSource.indexOf("// Pre-9.4 sibling"));
-    expect(sql).toContain("n.nspname = $1 AND c.relname = $2");
+    expect(sql).toContain("postgres_relation_oid_lookup_sql!()");
+    const lookup = postgresSource.slice(postgresSource.indexOf("macro_rules! postgres_relation_oid_lookup_sql"), postgresSource.indexOf("const POSTGRES_COLUMNS_SQL"));
+    expect(lookup).toContain("r.relname = $2");
+    expect(lookup).toContain("rn.nspname = $1");
   });
 
   it("frontend keeps unqualified postgres sources schema-less and fetches FKs with that empty schema", () => {

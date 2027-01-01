@@ -3324,6 +3324,7 @@ end try;
             schema: Some("DBA".to_string()),
             name: "BackupDB".to_string(),
             source: "BEGIN\n  BACKUP DATABASE DIRECTORY 'c:\\sqlbackup' WAIT BEFORE START TRANSACTION LOG TRUNCATE;\nEND;".to_string(),
+            identifier_quote: None,
         })
         .unwrap();
         assert_eq!(
@@ -3342,6 +3343,7 @@ end try;
             schema: None,
             name: "Ni\"ghtly".to_string(),
             source: "CALL sp_cleanup();".to_string(),
+            identifier_quote: None,
         })
         .unwrap();
         assert_eq!(sql, "ALTER EVENT \"Ni\"\"ghtly\" ALTER HANDLER\nBEGIN\nCALL sp_cleanup();\nEND;");
@@ -3360,6 +3362,7 @@ end try;
             schema: Some("DBA".to_string()),
             name: "BackupDB".to_string(),
             source: source.to_string(),
+            identifier_quote: None,
         })
         .unwrap();
         assert_eq!(sql, "ALTER EVENT \"DBA\".\"BackupDB\" ALTER SCHEDULE \"BackupDB\" START TIME '23:30:00';");

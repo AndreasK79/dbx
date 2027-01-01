@@ -42,6 +42,7 @@ function createHarness(overrides: Partial<QueryEditorProps> = {}, configureMetad
   const view = shallowRef<EditorView | null>(currentView);
   const store = {
     getConfig: vi.fn(() => undefined),
+    isConnectionClosedByUser: vi.fn(() => false),
     // Upstream 63a8c32bf routes completion caches through the store; give the
     // harness the real pool (matching upstream's own specs) plus a static revision.
     acquireEditorCompletionCache: createEditorCompletionCachePool().acquire,
