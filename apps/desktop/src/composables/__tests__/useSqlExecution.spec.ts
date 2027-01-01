@@ -384,7 +384,7 @@ describe("useSqlExecution", () => {
     const outcome = await execution.tryExecute();
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
     expect(outcome).toMatchObject({ status: "started", ok: false });
     expect(addHistory).toHaveBeenCalledWith(expect.objectContaining({ sql, success: false, error }));
   });
@@ -402,7 +402,7 @@ describe("useSqlExecution", () => {
     const execution = useSqlExecution({ activeTab: computed(() => activeTab.value), activeConnection: computed(() => activeConnection.value), executableSql: computed(() => sql), activeOutputView: ref("result") });
     await execution.tryExecute();
     expect(execution.showSqlParameterDialog.value).toBe(false);
-    expect(execute).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(execute).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each([
@@ -422,7 +422,7 @@ describe("useSqlExecution", () => {
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(execute).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(execute).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("executes Neo4j graph patterns without a SQL parameter dialog", async () => {
@@ -446,7 +446,7 @@ describe("useSqlExecution", () => {
     await execution.tryExecute();
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("prompts for a connection instead of executing when no connection is selected", async () => {
@@ -577,7 +577,7 @@ describe("useSqlExecution", () => {
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("passes the selected statement's editor offset to the query store", async () => {
@@ -603,7 +603,7 @@ describe("useSqlExecution", () => {
 
     await execution.tryExecute({ fullSql, selectedSql, cursorPos: selectionFrom, selectionFrom, selectionTo: fullSql.length - 1 });
 
-    expect(executeCurrentSql).toHaveBeenCalledWith(selectedSql, { tabId: "tab-1", sourceOffset: selectionFrom });
+    expect(executeCurrentSql).toHaveBeenCalledWith(selectedSql, expect.objectContaining({ tabId: "tab-1", sourceOffset: selectionFrom }));
   });
 
   it.each([false, true])("submits disjoint selections as one script without contiguous source offsets (variable substitution: %s)", async (substitutionEnabled) => {
@@ -621,7 +621,7 @@ describe("useSqlExecution", () => {
 
     await execution.tryExecute({ fullSql, selectedSql, cursorPos: prefix.length, selectionFrom: prefix.length, selectionTo: fullSql.length, disjointSelection: true });
 
-    expect(executeCurrentSql).toHaveBeenCalledExactlyOnceWith(substitutionEnabled ? "SELECT 42;\nSELECT 42 + 1;" : selectedSql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledExactlyOnceWith(substitutionEnabled ? "SELECT 42;\nSELECT 42 + 1;" : selectedSql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("keeps a toolbar snapshot bound to its owning tab when focus changes", async () => {
@@ -664,7 +664,7 @@ describe("useSqlExecution", () => {
     );
 
     expect(resolveExecutableSql).toHaveBeenCalledWith(expect.objectContaining({ selectedSql }), executionTabValue);
-    expect(executeCurrentSql).toHaveBeenCalledWith(selectedSql, { tabId: executionTabValue.id, sourceOffset: selectionFrom });
+    expect(executeCurrentSql).toHaveBeenCalledWith(selectedSql, expect.objectContaining({ tabId: executionTabValue.id, sourceOffset: selectionFrom }));
   });
 
   it("expands preceding @set values in a selected shell-style statement", async () => {
@@ -692,7 +692,7 @@ describe("useSqlExecution", () => {
     await execution.tryExecute({ fullSql, selectedSql, cursorPos: selectionFrom, selectionFrom, selectionTo });
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
-    expect(executeCurrentSql).toHaveBeenCalledWith("SELECT * FROM patrol WHERE post_id = '224';", { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith("SELECT * FROM patrol WHERE post_id = '224';", expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("executes an unsemicoloned @set followed by a query without producing empty SQL or silently cancelling", async () => {
@@ -716,7 +716,7 @@ describe("useSqlExecution", () => {
 
     await execution.tryExecute(sql);
 
-    expect(executeCurrentSql).toHaveBeenCalledWith("select * from users where id = 42", { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith("select * from users where id = 42", expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each([
@@ -731,7 +731,9 @@ describe("useSqlExecution", () => {
     const completion = new Promise<void>((resolve) => {
       finishExecution = resolve;
     });
-    const execute = vi.spyOn(useQueryStore(), "executeCurrentSql").mockImplementation(async () => {
+    const execute = vi.spyOn(useQueryStore(), "executeCurrentSql").mockImplementation(async (_sql, options) => {
+      // The real store fires the start-view switch from this callback now.
+      options?.onExecutionStarted?.(activeTab.value!);
       await completion;
       activeTab.value!.result = {
         columns: returnsRows ? ["id"] : [],
@@ -786,7 +788,9 @@ describe("useSqlExecution", () => {
     const activeOutputView = ref<"result" | "summary" | "explain" | "chart">("result");
     const queryStore = useQueryStore();
     useSettingsStore().editorSettings.multiStatementDefaultView = "summary";
-    vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async () => {
+    vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async (_sql, options) => {
+      // The real store fires the start-view switch from this callback now.
+      options?.onExecutionStarted?.(activeTab.value!);
       if (activeTab.value) activeTab.value.result = { columns: ["value"], rows: [[1]], affected_rows: 0, execution_time_ms: 1 };
     });
     vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
@@ -1306,10 +1310,11 @@ SELECT @value AS Message;`;
     const queryStore = useQueryStore();
     vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async () => {
       // Mirrors the real order of events: the notice is surfaced live and the view moves to
-      // Messages, then the statement finishes with a tabular result.
+      // Messages, then the statement finishes with a tabular result. Upstream's per-run
+      // output state records the auto-switch (the old tab uiState flag is gone).
       activeOutputView.value = "messages";
       if (activeTab.value) {
-        activeTab.value.uiState = { ...activeTab.value.uiState, autoSwitchedToMessagesDuringExecution: true };
+        activeTab.value.resultOutput = { statementCount: 1, autoSwitchedToMessages: true };
         activeTab.value.result = { columns: ["log_and_return"], rows: [["done"]], affected_rows: 0, execution_time_ms: 1, messages: [{ severity: "NOTICE", message: "working" }] };
       }
     });
@@ -1326,7 +1331,7 @@ SELECT @value AS Message;`;
 
     expect(activeTab.value?.result?.rows).toEqual([["done"]]);
     expect(activeOutputView.value).toBe("result");
-    expect(activeTab.value?.uiState?.autoSwitchedToMessagesDuringExecution).toBe(false);
+    expect(activeTab.value?.resultOutput?.autoSwitchedToMessages).toBe(false);
   });
 
   it("keeps Messages selected when a completed run produced no tabular result", async () => {
@@ -1395,7 +1400,7 @@ SELECT @value AS Message;`;
     vi.spyOn(useQueryStore(), "executeCurrentSql").mockImplementation(async () => {
       activeOutputView.value = "messages";
       if (activeTab.value) {
-        activeTab.value.uiState = { ...activeTab.value.uiState, autoSwitchedToMessagesDuringExecution: true };
+        activeTab.value.resultOutput = { statementCount: 1, autoSwitchedToMessages: true };
         activeTab.value.result = {
           columns: ["val"],
           rows: [[1]],
@@ -1417,7 +1422,7 @@ SELECT @value AS Message;`;
     await execution.tryExecute();
 
     expect(activeOutputView.value).toBe("result");
-    expect(activeTab.value?.uiState?.autoSwitchedToMessagesDuringExecution).toBe(false);
+    expect(activeTab.value?.resultOutput?.autoSwitchedToMessages).toBe(false);
   });
 
   it("does not redirect from messages when query fails with error result (#11822)", async () => {
@@ -1428,7 +1433,7 @@ SELECT @value AS Message;`;
     vi.spyOn(useQueryStore(), "executeCurrentSql").mockImplementation(async () => {
       activeOutputView.value = "messages";
       if (activeTab.value) {
-        activeTab.value.uiState = { ...activeTab.value.uiState, autoSwitchedToMessagesDuringExecution: true };
+        activeTab.value.resultOutput = { statementCount: 1, autoSwitchedToMessages: true };
         activeTab.value.result = {
           columns: ["Error"],
           execution_error: true,
@@ -1451,7 +1456,7 @@ SELECT @value AS Message;`;
     await execution.tryExecute();
 
     expect(activeOutputView.value).toBe("messages");
-    expect(activeTab.value?.uiState?.autoSwitchedToMessagesDuringExecution).toBe(false);
+    expect(activeTab.value?.resultOutput?.autoSwitchedToMessages).toBe(false);
   });
 
   it("does not redirect when user manually switched to messages mid-run (#11822)", async () => {
@@ -1497,7 +1502,7 @@ SELECT @value AS Message;`;
     vi.spyOn(useQueryStore(), "executeCurrentSql").mockImplementation(async () => {
       activeOutputView.value = "messages";
       if (activeTab.value) {
-        activeTab.value.uiState = { ...activeTab.value.uiState, autoSwitchedToMessagesDuringExecution: true };
+        activeTab.value.resultOutput = { statementCount: 2, autoSwitchedToMessages: true };
         activeTab.value.result = {
           columns: ["val"],
           rows: [[1]],
@@ -1523,7 +1528,7 @@ SELECT @value AS Message;`;
 
   it("redirects background tab uiState to result when query finishes while tab is inactive (#11822)", async () => {
     const sql = "SELECT * FROM test_func_with_info()";
-    const tab1: QueryTab = { ...queryTab("app"), id: "tab-1", sql, uiState: { activeOutputView: "messages", autoSwitchedToMessagesDuringExecution: true } };
+    const tab1: QueryTab = { ...queryTab("app"), id: "tab-1", sql, uiState: { activeOutputView: "messages" } };
     const tab2: QueryTab = { ...queryTab("app"), id: "tab-2", sql: "SELECT 2", uiState: { activeOutputView: "chart" } };
     const queryStore = useQueryStore();
     queryStore.tabs = [tab1, tab2];
@@ -1534,7 +1539,8 @@ SELECT @value AS Message;`;
     vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async (_sql, options) => {
       const targetTab = queryStore.tabs.find((t) => t.id === options?.tabId);
       if (targetTab) {
-        targetTab.uiState = { ...targetTab.uiState, activeOutputView: "messages", autoSwitchedToMessagesDuringExecution: true };
+        targetTab.uiState = { ...targetTab.uiState, activeOutputView: "messages" };
+        targetTab.resultOutput = { statementCount: 1, autoSwitchedToMessages: true };
         targetTab.result = {
           columns: ["val"],
           rows: [[1]],
@@ -1558,7 +1564,7 @@ SELECT @value AS Message;`;
     expect(activeOutputView.value).toBe("chart");
     // Background tab (tab1) uiState should have redirected to "result"
     expect(tab1.uiState?.activeOutputView).toBe("result");
-    expect(tab1.uiState?.autoSwitchedToMessagesDuringExecution).toBe(false);
+    expect(tab1.resultOutput?.autoSwitchedToMessages).toBe(false);
   });
 
   it("forwards execute-in-new-result-tab intent to the query store", async () => {
@@ -1581,7 +1587,7 @@ SELECT @value AS Message;`;
 
     await execution.tryExecuteInNewResultTab();
 
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1", openInNewResultTab: true });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1", openInNewResultTab: true }));
   });
 
   it("does not record or refresh when a new-result execution restores the prior run", async () => {
@@ -1633,7 +1639,7 @@ SELECT @value AS Message;`;
 
     await execution.onSqlParametersConfirm(resolvedSql);
 
-    expect(executeCurrentSql).toHaveBeenCalledWith(resolvedSql, { tabId: "tab-1", openInNewResultTab: true });
+    expect(executeCurrentSql).toHaveBeenCalledWith(resolvedSql, expect.objectContaining({ tabId: "tab-1", openInNewResultTab: true }));
   });
 
   it("refuses a second parameterized run while a parameter request is pending", async () => {
@@ -1868,7 +1874,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each([
@@ -1895,7 +1901,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("executes a formatted Dameng DBLink query without a parameter dialog or SQL changes", async () => {
@@ -1915,7 +1921,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each(["", " ", "/* separator */", "-- separator\n"])("preserves a Dameng link separated by %j in the full @set execution flow", async (separator) => {
@@ -1932,7 +1938,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(`select * from test.table_name${separator}@dm1 where id=7`, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(`select * from test.table_name${separator}@dm1 where id=7`, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each(["oracle", "oceanbase-oracle", "dameng"] as const)("executes %s XML templates without treating CONTENT as a linked object", async (databaseType) => {
@@ -1948,7 +1954,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith("SELECT XMLSERIALIZE(CONTENT XMLTYPE('<a/>') AS CLOB) FROM DUAL", { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith("SELECT XMLSERIALIZE(CONTENT XMLTYPE('<a/>') AS CLOB) FROM DUAL", expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each(["oracle", "oceanbase-oracle", "dameng"] as const)("expands %s SQL/XML function names before execution", async (databaseType) => {
@@ -1964,12 +1970,12 @@ SELECT @value AS Message;`;
 
     await execution.tryExecute();
     expect(execution.showSqlParameterDialog.value).toBe(false);
-    expect(executeCurrentSql).toHaveBeenLastCalledWith("SELECT XMLSERIALIZE(CONTENT XMLTYPE('<a/>') AS CLOB) FROM DUAL", { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenLastCalledWith("SELECT XMLSERIALIZE(CONTENT XMLTYPE('<a/>') AS CLOB) FROM DUAL", expect.objectContaining({ tabId: "tab-1" }));
 
     await execution.tryExecute({ fullSql: sql, selectedSql, cursorPos: selectionFrom, selectionFrom, selectionTo: sql.length });
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(executeCurrentSql).toHaveBeenCalledTimes(2);
-    expect(executeCurrentSql).toHaveBeenLastCalledWith("SELECT XMLSERIALIZE(CONTENT XMLTYPE('<a/>') AS CLOB) FROM DUAL", { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenLastCalledWith("SELECT XMLSERIALIZE(CONTENT XMLTYPE('<a/>') AS CLOB) FROM DUAL", expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each([
@@ -1995,8 +2001,8 @@ SELECT @value AS Message;`;
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
     expect(executeCurrentSql).toHaveBeenCalledTimes(2);
-    expect(executeCurrentSql).toHaveBeenNthCalledWith(1, target.replaceAll("@fn", value), { tabId: "tab-1" });
-    expect(executeCurrentSql).toHaveBeenNthCalledWith(2, target.replaceAll("@fn", value), { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenNthCalledWith(1, target.replaceAll("@fn", value), expect.objectContaining({ tabId: "tab-1" }));
+    expect(executeCurrentSql).toHaveBeenNthCalledWith(2, target.replaceAll("@fn", value), expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("sends native SET variables without client-side expansion", async () => {
@@ -2060,7 +2066,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("executes MySQL cursor procedures with compact labels without opening the parameter dialog", async () => {
@@ -2100,7 +2106,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it.each([
@@ -2163,7 +2169,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1", sourceOffset: 0, onExecutionStarted: expect.any(Function) });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1", sourceOffset: 0, onExecutionStarted: expect.any(Function) }));
   });
 
   it("sends Doris STRUCT DDL unchanged without opening the parameter dialog", async () => {
@@ -2196,7 +2202,7 @@ SELECT @value AS Message;`;
 
     expect(execution.showSqlParameterDialog.value).toBe(false);
     expect(execution.sqlParameterNames.value).toEqual([]);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1" });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1" }));
   });
 
   it("records a later MySQL batch error and skips metadata refresh", async () => {
@@ -2401,7 +2407,7 @@ SELECT @value AS Message;`;
     const queryStore = useQueryStore();
     const ownership = createQueryEditorExecutionViewportOwnership();
     const executeCurrentSql = vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async (_sql, options) => {
-      options?.onExecutionStarted?.();
+      options?.onExecutionStarted?.(activeTab.value!);
       if (activeTab.value) activeTab.value.result = { columns: [], rows: [], affected_rows: 1, execution_time_ms: 1 };
     });
     vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
@@ -2475,7 +2481,7 @@ SELECT @value AS Message;`;
 
     await execution.onDangerConfirm();
 
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1", openInNewResultTab: true });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1", openInNewResultTab: true }));
   });
 
   it("keeps the script timeout override through danger confirmation", async () => {
@@ -2732,7 +2738,7 @@ SELECT @value AS Message;`;
 
     await execution.onDangerConfirm();
 
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1", skipRedisSafetyCheck: false, openInNewResultTab: true });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1", skipRedisSafetyCheck: false, openInNewResultTab: true }));
   });
 
   it("executes Redis batches with comment lines when the dangerous-command guard is on by default", async () => {
@@ -2759,7 +2765,7 @@ SELECT @value AS Message;`;
     // blocked by the fail-closed classifier.
     expect(execution.showDangerDialog.value).toBe(false);
     expect(executeCurrentSql).toHaveBeenCalledTimes(1);
-    expect(executeCurrentSql).toHaveBeenCalledWith(sql, { tabId: "tab-1", skipRedisSafetyCheck: false });
+    expect(executeCurrentSql).toHaveBeenCalledWith(sql, expect.objectContaining({ tabId: "tab-1", skipRedisSafetyCheck: false }));
   });
 
   it("keeps an explicitly selected Redis console visible for multi-command execution", async () => {
@@ -2769,7 +2775,9 @@ SELECT @value AS Message;`;
     const activeOutputView = ref<"result" | "summary" | "explain" | "chart">("summary");
     const queryStore = useQueryStore();
     useSettingsStore().editorSettings.multiStatementDefaultView = "summary";
-    vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async () => {
+    vi.spyOn(queryStore, "executeCurrentSql").mockImplementation(async (_sql, options) => {
+      // The real store fires the start-view switch from this callback now.
+      options?.onExecutionStarted?.(activeTab.value!);
       if (activeTab.value) activeTab.value.result = { columns: ["result"], rows: [["value"]], affected_rows: 0, execution_time_ms: 1, redis_console_output: "value" };
     });
     vi.spyOn(useHistoryStore(), "add").mockResolvedValue(undefined);
